@@ -22,3 +22,17 @@ __pycache__/
 node_modules/
 .DS_Store
 Thumbs.db
+
+# Keep the separately supplied runtime out of this repository, including accidental copies.
+server_private/
+**/server_private/
+*.zip
+*.docx
+*.sql
+*.py
+!start.py
+*.bak
+*.sqlite3*
+*.env
+*.toml
+*.crt
