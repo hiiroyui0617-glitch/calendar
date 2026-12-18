@@ -1,0 +1,24 @@
+# Local runtime data and credentials
+data/
+*.db*
+*.sqlite*
+*.key
+*.pem
+*.pfx
+.env*
+secrets/
+*client_secret*.json
+*.log
+
+# Python and tooling
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+.idea/
+.vscode/
+node_modules/
+.DS_Store
+Thumbs.db
