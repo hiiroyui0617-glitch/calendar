@@ -1,8 +1,10 @@
+import {eventGroups,mergeEdit,openWheels} from './edit.js'
 import {icon,brand,esc,btn,ib,days,pad,japanNow,iso,dateOf,add,dow,first,shift,gridStart,pretty,
   dates,overlaps,timeText,fmt,stamp,roles,types,stateText,pollTypes,options,empty,input,save,box,badge,profile} from './ui.js'
 
 const $=selector=>document.querySelector(selector)
 const root=$('#app'), sheet=$('#sheet')
+const roller=$('#roller'), review=$('#review')
 const today=()=>japanNow().slice(0,10)
 const tabNames={calendar:'カレンダー',time:'空き時間',jobs:'仕事の依頼',polls:'投票',team:'メンバー'}
 const tabIcons={calendar:'cal',time:'clock',jobs:'job',polls:'poll',team:'users'}
@@ -12,6 +14,7 @@ let joinToken=fragment.match(/^#join=([A-Za-z0-9_-]{43})$/)?.[1]
 if(fragment) history.replaceState(null,'','/')
 let S, org='', tab='calendar', view='month', day=today(), mini=day, query='', category='', filter='all'
 let start='09:00', end='10:00', personQuery='', loginCode=false, serial=0, locked=false
+let slotCache,slotRequest=0
 let lastReminder='', toastTimer, eventDraft, lastAction=Date.now()
 const active=()=>S.orgs.find(o=>o.id===org)
 const member=id=>(S.members||[]).find(m=>m.id===id) || (S.me.id===id?S.me:null)
@@ -21,8 +24,8 @@ const noticeCount=()=>S.reminders.length+S.invites.filter(v=>!v.pending).length+
 const getEvent=id=>[...S.events,...S.jobs].find(e=>e.id===id)
 const searchMatch=e=>(!category||e.kind===category) && (!query||[e.title,e.location,e.description,member(e.assignee||e.uid)?.name].join(' ').toLowerCase().includes(query.toLowerCase()))
 const onDay=(d,all=false)=>S.events.filter(e=>overlaps(e,d+'T00:00',add(d,1)+'T00:00') &&
-   (all||(!org||e.kind!=='block')&&searchMatch(e)))
-const titleOf=e=>e.kind==='block'?'予定あり':esc(e.title)
+   (all||searchMatch(e)))
+const titleOf=e=>esc(e.title)
 function toast(msg) {
   clearTimeout(toastTimer)
   if(sheet.open){const target=$('#sheet .error');if(target){target.textContent=msg;return}}
@@ -31,7 +34,7 @@ function toast(msg) {
   toastTimer=setTimeout(()=>$('#toast').classList.remove('show'),4400)
 }
 function error(msg) {
-  const target=sheet.open?$('#sheet .error'):$('#app .error')
+  const target=review.open?$('#review .error'):sheet.open?$('#sheet .error'):$('#app .error')
   if(target){target.textContent=msg;target.scrollIntoView({block:'nearest'})}
   else toast(msg)
 }
@@ -44,12 +47,12 @@ async function api(path,body) {
   const data=await r.json().catch(()=>({}))
   if(!r.ok){
     if(r.status===401 && S){signout();toast('セッションが終了しました。再度ログインしてください。')}
-    throw Object.assign(new Error(data.detail||'処理を完了できません。再度お試しください。'),{status:r.status})
+    throw Object.assign(new Error(data.detail||'処理を完了できません。再度お試しください。'),{status:r.status,current:data.current})
   }
   return data
 }
 function signout() {
-  serial++; S=null;org='';tab='calendar';view='month';day=mini=today()
+  slotRequest++;slotCache=null;serial++; S=null;org='';tab='calendar';view='month';day=mini=today()
   query=category=personQuery='';filter='all';start='09:00';end='10:00';eventDraft=null
   hide();auth(false)
 }
@@ -60,23 +63,24 @@ async function load(auto=false) {
   try{
     data=await api('view?'+new URLSearchParams({org,start:begin,end:add(begin,42),active:!auto}))
   }catch(e){
-    if(current!==serial)return
+    if(current!==serial||auto&&(locked||sheet.open||roller.open))return
     if(e.status===403 && org){org='';tab='calendar';hide();toast(e.message);return load()}
     if(e.status===401){if(!S)auth(false);return}
     if(auto){toast('更新できません。通信状態を確認してください。');return}
     throw e
   }
-  if(current!==serial || auto&&(sheet.open||locked||document.activeElement.matches('input,select,textarea')))return
+  if(current!==serial || auto&&(roller.open||sheet.open||locked||document.activeElement.matches('input,select,textarea')))return
   if(S&&data.me.id!==S.me.id){signout();return load()}
   S=data
   const next=S.reminders.map(e=>e.id+e.start).join()
   if(next&&lastReminder!==next&&!sheet.open)toast('15分以内に始まる予定があります。通知を確認してください。')
   lastReminder=next
-  document.title=(org?active().name:'マイカレンダー')+' ｜ Koyomi'
+  document.title=(org?active().name:'マイカレンダー')+' ｜ Yoteliq'
   render(auto)
 }
 function hide(){
-  sheet.close();sheet.innerHTML=''
+  for(const d of [review,roller,sheet]){d.close();d.innerHTML=''}
+  resolution=eventDraft=null
 }
 function modal(title,body,form='',cls='') {
   sheet.className=cls
@@ -97,10 +101,10 @@ async function change(path,data,msg,after) {
 function confirmAction(title,description,action,v,label='実行する',danger=false) {
   modal(title,`<p>${description}</p><div class="actions">${btn('close','キャンセル','ghost')}${btn(action,label,danger?'danger':'primary',v)}</div>`)
 }
-const passwordInput=(label='パスワード',name='password',newPass=true)=>`<div class="secret">${input(label,name,'password','','maxlength="128" autocomplete="'+(newPass?'new-password':'current-password')+'" '+(newPass?'minlength="15"':''))}${ib('reveal','eye','パスワードを表示・非表示',name)}</div>`
+const passwordInput=(label='パスワード',name='password',newPass=true)=>`<div class="secret">${input(label,name,'password','','maxlength="128" autocomplete="'+(newPass?'new-password':'current-password')+'" '+(newPass?'minlength="8"':''))}${ib('reveal','eye','パスワードを表示・非表示',name)}</div>`
 function auth(register) {
   lastAction=Date.now()
-  document.title='Koyomi ｜ '+(register?'アカウント作成':'ログイン')
+  document.title='Yoteliq ｜ '+(register?'アカウント作成':'ログイン')
   root.innerHTML=`<main class="gate"><section class="entrance">
     ${brand}
     <div class="gate-form"><h1>${register?'アカウントを作成':'ログイン'}</h1>
@@ -111,7 +115,7 @@ function auth(register) {
           (loginCode?input('社内登録コード','code','text','','autocomplete="off"'):''):
           input('個人ID','id','text','','maxlength="32" autocomplete="username" placeholder="K-XXXXXXXXXXXX" autocapitalize="characters"')}
         ${passwordInput('パスワード','password',register)}
-        ${register?'<small>15〜128文字。長いフレーズを推奨します。</small>'+passwordInput('パスワード（確認）','confirm'):''}
+        ${register?'<small>8〜12文字推奨（最大128文字）。使い回しは避けてください。</small>'+passwordInput('パスワード（確認）','confirm'):''}
         <div class="error" role="alert"></div>
         ${save(register?'アカウントを作成':'ログイン')}
       </form>
@@ -158,7 +162,7 @@ function render(auto=false){
     ${tab==='calendar'?btn('new',icon('plus',25),'fab mobile','','予定を作成'):''}
   </main></div>`
   if(auto)$('.scroll').scrollTop=oldScroll
-  if(tab==='time')$('.lane-wrap').scrollLeft=auto&&left!==undefined?left:Math.max(0,(+start.slice(0,2)-1)*70)
+  if(tab==='time')requestSlots(auto?left:undefined)
 }
 function content(){
   return ({calendar:calendarView,time:timeline,jobs:jobList,polls:pollView,team:teamView})[tab]()
@@ -173,7 +177,7 @@ function calendarView(){
     <div class="switch">${Object.entries({month:'月',week:'週',list:'リスト'}).map(([k,v])=>btn('view',v,view===k?'on':'',k)).join('')}</div></div></div>
     ${query||category?`<div class="criteria">絞り込み中　${esc([types[category],query].filter(Boolean).join(' ／ '))} ${btn('reset','解除','link')}</div>`:''}
     ${view==='month'?monthView():view==='week'?weekView():agenda()}
-    <div class="hint">${icon('memo',15)} 日付を選ぶと、予定の追加や自分用のメモができます。${org?'非公開の時間帯は「空き時間」で確認できます。':''}</div>`
+    <div class="hint">${icon('memo',15)} ${org?'組織の予定と確定した仕事だけを表示します。日付から空き時間を確認できます。':'日付を選ぶと、予定の追加や自分用のメモができます。'}</div>`
 }
 function chip(e,d) {
   const label=titleOf(e)
@@ -223,22 +227,23 @@ function affected(e,id){
   return e.kind==='company'||(e.assignee||e.uid)===id
 }
 function timeline(){
-  return `<div class="toolbar">${dateHeading(true)}${btn('day','日別メモ・予定','outline',day)}</div>
+  return `<div class="toolbar">${dateHeading(true)}${btn('day','この日の予定','outline',day)}</div>
     <div class="filters">
       <div class="range">${input('開始','start','time',start)}<span>–</span>${input('終了','end','time',end)}</div>
       <label>空き状況<select name="filter">${options({all:'全員',free:'予定なし',busy:'予定あり'},filter)}</select></label>
       ${input('メンバー','who','search',personQuery,'placeholder="名前・役職で検索" maxlength="40"',false)}
-      ${btn('clearTime','リセット','link')}</div><div id="lanes">${lanes()}</div>
-      <div class="hint">${icon('lock',14)} 非公開の予定は時間帯のみ表示します。未承諾の依頼は空き時間に含みます。</div>`
+      ${btn('clearTime','リセット','link')}</div><div id="lanes" aria-live="polite"></div>
+      <div class="hint">${icon('lock',14)} 横棒は組織の予定と確定した仕事です。個人予定は指定した時間の空き判定だけに反映します。</div>`
 }
 function lanes() {
   if(!start||!end||end<=start)return empty('clock','開始時刻より後の終了時刻を選んでください。')
+  if(!slotCache||slotCache.key!==slotKey())return '<p class="hint">空き時間を確認中です…</p>'
   const events=onDay(day,true).filter(e=>e.busy)
   const list=S.members.filter(m=>(m.name+' '+m.position).toLowerCase().includes(personQuery.toLowerCase()))
-  const a=day+'T'+start,b=day+'T'+end
+  const a=day+'T'+start
   const rows=list.map(m=>{
     const items=events.filter(e=>affected(e,m.id))
-    const free=!items.some(e=>overlaps(e,a,b))
+    const free=!slotCache.busy.has(m.id)&&!items.some(e=>overlaps(e,a,day+"T"+end))
     return {m,items,free}
   })
   const filtered=rows.filter(r=>filter==='all'||r.free===(filter==='free'))
@@ -305,7 +310,9 @@ function pendingList(){
 function showDay(d) {
   const note=S.notes[d]
   const list=onDay(d).map(e=>row(e,d)).join('')
-  modal(pretty(d,true),`<div class="line">${btn('new',icon('plus')+'予定を追加','primary',d)}${org?btn('toTime',icon('clock')+'空き時間','outline',d):''}</div>
+  if(org)return modal(pretty(d,true),`<div class="line">${btn('new',icon('plus')+'予定を追加','primary',d)}${btn('toTime',icon('clock')+'空き時間','outline',d)}</div>
+    <div class="daily">${list||'<p class="sub">組織の予定はありません。</p>'}</div>`)
+  modal(pretty(d,true),`<div class="line">${btn('new',icon('plus')+'予定を追加','primary',d)}</div>
     <div class="daily">${list||'<p class="sub">表示する予定はありません。</p>'}</div>
     <input type="hidden" name="day" value="${d}">
     <label>${icon('lock',15)} 自分だけのメモ<textarea name="text" placeholder="この日のメモを書く" rows="4" maxlength="2000">${esc(note?.text)}</textarea></label>
@@ -325,7 +332,7 @@ function details(id){
     ${person?`<p class="info">${icon('user')}${task?'担当　':'登録　'}${esc(person.name)}</p>`:''}
     ${e.location?`<p class="info">${icon('pin')}${esc(e.location)}</p>`:''}
     <p class="pre">${esc(e.description)}</p>
-    ${e.kind==='personal'&&e.shares?`<small>詳細の共有先　${esc(e.shares.map(orgName).join('、')||'自分のみ')}</small>`:''}
+    ${e.kind==='personal'?'<small>この予定は自分だけに表示されます。</small>':''}
     ${e.kind==='google'?'<small>変更は Google カレンダーで行い、アカウント設定から更新してください。</small>':''}
     ${!e.busy?'<small>空き時間に含める予定です。</small>':''}
     ${answer?'<p class="sub">承諾すると組織に担当者と内容が共有され、予定に追加されます。</p>':''}
@@ -340,12 +347,10 @@ function editEvent(d,old,assignee=''){
   const a=old?.start||d+'T'+(assignee?start:pad(h)+':00')
   const b=old?.end||d+'T'+(assignee?end:pad(h+1)+':00')
   const whole=!!old?.allday
-  eventDraft={old,kind,assignee,org:old?.org||org}
-  const shares=S.orgs.map(o=>box('shares',esc(o.name),old?.shares?.includes(o.id),o.id)).join('')
+  eventDraft={old,kind,assignee,org:old?.org||org,requestId:randomId()}
   modal(old?'予定を編集':assignee?'仕事を依頼':'予定を作成',`
     ${assignee?`<div class="person">${profile(member(assignee))}${badge('承諾後に確定')}</div>`:
-      org&&!old?`<label>登録先<select name="kind">${options({company:active().name+'（組織の予定）',personal:'自分のカレンダー'},kind)}</select></label>`:
-      `<small>${esc(old?.org?orgName(old.org):'マイカレンダー')} ／ ${types[kind]}</small>`}
+      `<small>${esc(orgName(old?.org||org)||'マイカレンダー')} ／ ${types[kind]}</small>`}
     ${input(assignee?'仕事内容':'タイトル','title','text',old?.title,'maxlength="100" placeholder="タイトルを入力" autofocus')}
     ${box('allday','終日',whole)}
     <div class="date-pair">${input('開始日','day','date',a.slice(0,10))}${input('開始時刻','start','time',a.slice(11))}</div>
@@ -354,7 +359,7 @@ function editEvent(d,old,assignee=''){
     ${input('場所（任意）','location','text',old?.location,'maxlength="160" placeholder="会議室・訪問先など"',false)}
     <label>詳細（任意）<textarea name="description" rows="2" maxlength="2000">${esc(old?.description)}</textarea></label>
     <fieldset class="color-list"><legend>色</legend>${Object.entries(colors).map(([c,name])=>`<label class="swatch ${c}" title="${name}"><input type="radio" value="${c}" name="color" aria-label="${name}" ${(old?.color||(assignee?'orange':org?'teal':'blue'))===c?'checked':''}>${icon('check',16)}</label>`).join('')}</fieldset>
-    <div id="personal-options">${S.orgs.length?`<fieldset><legend>詳細を共有する組織</legend>${shares}</fieldset>`:''}<small>選択しない組織には、時間帯と「予定あり」だけが表示されます。</small></div>
+    <div id="personal-options"><small>組織には表示しません。「予定あり」にすると、空き時間の検索と仕事の依頼で重複を防げます。</small></div>
     <div id="org-options"><small>${assignee?'承諾後、組織内に内容と担当者を表示します。':'この組織のメンバー全員に詳細が表示されます。'}</small></div>
     ${assignee?'':box('busy','<span id="busy-label"></span>',old?!!old.busy:true)}
     <div class="actions">${btn('close','キャンセル','ghost')}${save(assignee?'依頼を送る':old?'変更を保存':'作成する')}</div>`,'event')
@@ -363,10 +368,10 @@ function editEvent(d,old,assignee=''){
 function eventOptions(){
   const f=$('#event').elements
   const k=f.kind?.value||eventDraft.kind
-  for(const t of [f.start,f.end]){t.closest('label').hidden=t.disabled=f.allday.checked}
+  for(const t of [f.start,f.end]){t.closest('.chrono').hidden=t.disabled=f.allday.checked}
   $('#personal-options').hidden=k!=='personal'
   $('#org-options').hidden=k==='personal'
-  if(f.busy)$('#busy-label').textContent=k==='company'?'全員を「予定あり」にする':'この時間を「予定あり」にする'
+  if(f.busy)$('#busy-label').textContent=k==='company'?'全員を「予定あり」にする':'空き時間の検索で「予定あり」にする'
   if(f.repeat){
     f.count.closest('label').hidden=f.count.disabled=f.repeat.value==='none'
     $('.repeat-note').hidden=f.repeat.value==='none'
@@ -420,7 +425,7 @@ function inbox() {
   modal('通知',`<h3>まもなく開始</h3>
     ${S.reminders.map(e=>btn('reminder',icon('clock')+fmt(e.start)+'　'+esc(e.title),'note',e.start.slice(0,10))).join('')||'<p class="sub">15分以内に始まる予定はありません。</p>'}
     <h3>組織への招待</h3>${S.invites.map(i=>`<article><b>${esc(i.name)}</b>
-    ${i.pending?badge('承認待ち')+btn('withdraw','申請を取り下げる','ghost',i.id):`<small>参加すると、あなたの予定が埋まっている時間帯がメンバーに表示されます。</small>
+    ${i.pending?badge('承認待ち')+btn('withdraw','申請を取り下げる','ghost',i.id):`<small>参加すると、指定時間に空いているかがメンバーに伝わります。個人予定は掲載されません。</small>
       <div class="actions">${btn('declineInvite','辞退','ghost',i.id)}${btn('acceptInvite','参加する','primary',i.id)}</div>`}</article>`).join('')||'<p class="sub">招待はありません。</p>'}
     <h3>未回答の依頼</h3>${pending.map(j=>row(j,j.start.slice(0,10))).join('')||'<p class="sub">未回答の依頼はありません。</p>'}
     ${requests.length?btn('tab','参加申請を確認（'+requests.length+'件）','outline','team'):''}`)
@@ -431,14 +436,14 @@ function account(){
     <form id="profile">${input('名前','name','text',S.me.name,'maxlength="40"')}${input('役職','position','text',S.me.position,'maxlength="40"')}
     <div class="actions">${btn('password','パスワード変更','ghost')}${save('保存')}</div></form>
     <hr><h3>Google カレンダー</h3>
-    <p class="sub">メインカレンダーの前30日〜先180日を読み取ります。組織には予定がある時間帯のみを表示します。</p>
+    <p class="sub">メインカレンダーの前30日〜先180日を読み取ります。組織では指定時間の空き判定にのみ使用します。</p>
     ${g.connected?`<small>最終更新　${fmt(g.synced)}（手動更新）</small>
       <div class="actions">${btn('unlink','連携解除','ghost red')}${g.enabled?btn('sync',icon('refresh')+'今すぐ更新','outline'):''}</div>`:
       g.enabled?btn('connect','Google と連携する','outline'):'<small>サーバーでの連携設定が完了すると利用できます。</small>'}
     <hr>${btn('logout',icon('exit')+'ログアウト','ghost red')}`)
 }
 function join(link=''){
-  modal('招待リンクで参加',`<p class="sub">管理者の承認後に参加します。参加すると、過去の予定を含む空き状況が組織に共有されます。送信元をご確認ください。</p>
+  modal('招待リンクで参加',`<p class="sub">管理者の承認後に参加します。参加すると、指定時間に空いているかがメンバーに伝わります。送信元をご確認ください。</p>
     ${input('参加リンク','url','url',link,'placeholder="受け取ったリンクを貼り付け"')}
     <div class="actions">${save('参加先を確認')}</div>`,'join')
 }
@@ -454,13 +459,93 @@ function readFragment(){
 }
 function switchSpace(id) {
   org=id;tab='calendar';view='month';mini=day
-  query=category=personQuery='';filter='all'
+  query=category=personQuery='';filter='all';slotCache=null;slotRequest++
 }
 function setDay(d) {day=mini=d<'1901-01-01'?'1901-01-01':d>'2199-12-31'?'2199-12-31':d}
+function randomId(){
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,'0')).join('')
+}
+
+const groupLabels={title:'タイトル',range:'日時',location:'場所',description:'詳細',color:'色',busy:'空き状況',text:'メモ'}
+let resolution
+function displayChange(item,key){
+  const raw=key==='range'?(item.allday?item.start.slice(0,10)+' 〜 '+add(item.end,-1)+'（終日）':fmt(item.start)+' 〜 '+fmt(item.end)):
+    key==='color'?colors[item.color]:key==='busy'?(item.busy?'予定あり':'空き'):item[key]
+  return esc(raw||'（空欄）')
+}
+function compareChanges(result,draft,current,groups,path){
+  const {conflicts,adopted,merged}=result
+  resolution={draft,current,groups,path,merged,conflicts}
+  const changeList=adopted.map(k=>`<p class="pre">${groupLabels[k]}　${displayChange(current,k)}</p>`).join('')
+  review.innerHTML=`<header><h2 id="review-title">同じ項目が変更されています</h2></header>
+    <form id="resolve" class="content">
+      <p>入力内容は残っています。保存する内容を項目ごとに選んでください。</p>
+      ${conflicts.map(k=>`<fieldset><legend>${groupLabels[k]}</legend>${[['current','保存済み',current],['mine','自分の入力',draft]].map(([value,label,obj])=>
+        `<label class="version"><input type="radio" required name="${k}" value="${value}"><span><b>${label}</b><span class="pre">${displayChange(obj,k)}</span></span></label>`).join('')}</fieldset>`).join('')}
+      ${changeList?`<details><summary>ほかの人の変更も反映します</summary>${changeList}</details>`:''}
+      <div class="error" role="alert"></div>
+      <div class="actions">${btn('backToEdit','入力に戻る','ghost')}${save('選択して保存')}</div></form>`
+  if(!review.open)review.showModal()
+  review.scrollTop=0
+}
+async function saveEdit(path,base,draft,attempt=0){
+  const memo=path==='event/memo'
+  const groups=memo?{text:['text']}:eventGroups
+  try{
+    await api(path,draft)
+  }catch(e){
+    if(e.status===404&&!memo&&sheet.open&&$('#event')){
+      const actions=$('#event .actions')
+      actions.innerHTML=btn('close','閉じる','ghost')+btn('asNew','別の予定として登録','outline')
+      return error('この予定は削除されました。入力した内容は下に残っています。新たに登録する場合だけ「別の予定として登録」を選んでください。')
+    }
+    if(e.status!==409||!e.current)throw e
+    const current=e.current
+    const result=mergeEdit(base,draft,current,groups)
+    if(result.conflicts.length)return compareChanges(result,draft,current,groups,path)
+    if(attempt>=3)return error('更新が続いています。入力は残っています。少し待ってからもう一度保存してください。')
+    return saveEdit(path,current,result.merged,attempt+1)
+  }
+  hide()
+  if(!memo)setDay(draft.start.slice(0,10))
+  const msg=memo?(draft.text?'メモを保存しました。':'メモを削除しました。'):
+    attempt?'ほかの変更を反映して予定を保存しました。':'予定を保存しました。'
+  await load()
+  toast(msg)
+}
+function saveMemo(d,text){
+  const base={text:S.notes[d]?.text||'',rev:S.noteRevs[d]||0}
+  return saveEdit('event/memo',base,{day:d,text:text.trim(),rev:base.rev})
+}
+function chooseChanges(data) {
+  const {merged,conflicts,current,groups,path}=resolution
+  const selected={...merged}
+  for(const k of conflicts){
+    if(data.get(k)==='current')for(const field of groups[k]){
+      selected[field]=['busy','allday'].includes(field)?!!current[field]:current[field]
+    }
+  }
+  // Preserve the selected values in the editor as well, including on a network failure.
+  review.close()
+  if(path==='event/update'){
+    editEvent(day,{...current,...selected})
+    eventDraft.old=current
+  }else{
+    S.noteRevs[selected.day]=current.rev
+    if(current.text)S.notes[selected.day]=current
+    else delete S.notes[selected.day]
+    showDay(selected.day)
+    $('#memo textarea').value=selected.text
+  }
+  return saveEdit(path,current,selected)
+}
+
+
 async function submit(form){
   const data=new FormData(form)
   const p=Object.fromEntries(data)
   switch(form.getAttribute('id')){
+    case 'resolve':return chooseChanges(data)
     case 'register':
     case 'login': {
       if(form.getAttribute('id')==='register'&&p.password!==p.confirm)return error('パスワードが一致しません。')
@@ -474,7 +559,7 @@ async function submit(form){
     case 'orgCreate':
       return change('org/create',p,'組織を作成しました。',r=>switchSpace(r.org))
     case 'orgSettings':
-      return change('org/settings',{...p,org},'組織名を更新しました。')
+      return change('org/settings',{...p,org,version:active().version},'組織名を更新しました。')
     case 'join': {
       const u=new URL(p.url)
       const raw=u.hash.match(/^#join=([A-Za-z0-9_-]{43})$/)?.[1]
@@ -487,22 +572,25 @@ async function submit(form){
     case 'search':
       query=p.query.trim();category=p.category;hide();render();return
     case 'memo':
-      return change('event/memo',{...p,rev:S.notes[p.day]?.rev||0},p.text.trim()?'メモを保存しました。':'メモを削除しました。')
+      return saveMemo(p.day,p.text)
     case 'event':{
       const {old,kind,org:oid,assignee}=eventDraft
       const payload={...p,kind:p.kind||kind,org:oid,assignee,allday:!!p.allday,busy:!!p.busy,
         start:p.day+'T'+(p.allday?'00:00':p.start),end:p.allday?add(p.last,1)+'T00:00':p.last+'T'+p.end,
-        shares:data.getAll('shares'),count:+(p.count||1),id:old?.id,rev:old?.rev}
-      return change('event/'+(old?'update':'create'),payload,
+        count:+(p.count||1),id:old?.id,rev:old?.rev}
+      for(const field of ['title','location','description'])payload[field]=payload[field].trim()
+      if(old)return saveEdit('event/update',old,payload)
+      payload.requestId=eventDraft.requestId
+      return change('event/create',payload,
         r=>assignee?'依頼を送りました。承諾後に確定します。':r.count>1?r.count+'件の予定を作成しました。':'予定を保存しました。',
-        ()=>{setDay(p.day);if(assignee)tab='jobs';else if(org&&payload.kind==='personal'&&!payload.shares.includes(org))switchSpace('')})
+        ()=>{setDay(p.day);if(assignee)tab='jobs'})
     }
     case 'pollCreate':
       return change('poll/create',{...p,org,options:data.getAll('option'),multiple:!!p.multiple},'投票を開始しました。')
     case 'vote':
-      return change('poll/vote',{id:p.id,choices:data.getAll('choices').map(Number)},'回答を保存しました。')
+      return change('poll/vote',{id:p.id,version:S.polls.find(x=>x.id===p.id).version,choices:data.getAll('choices').map(Number)},'回答を保存しました。')
     case 'profile':
-      return change('account/profile',p,'プロフィールを保存しました。')
+      return change('account/profile',{...p,version:S.me.version},'プロフィールを保存しました。')
     case 'password':
       if(p.password!==p.confirm)return error('新しいパスワードが一致しません。')
       return change('account/password',{old:p.old,password:p.password},'変更しました。他の端末からはログアウトしました。')
@@ -510,6 +598,14 @@ async function submit(form){
 }
 async function action(a,v,el){
   switch(a){
+    case 'backToEdit':review.close();return
+    case 'wheels':return openWheels(el.closest('.chrono').querySelector('input'),roller)
+    case 'asNew':
+      eventDraft.old=null
+      $('#event .error').textContent='入力した内容を新しい予定として登録します。内容を確認してから「作成する」を押してください。'
+      $('#sheet-title').textContent='新しい予定を作成'
+      $('#event .actions').innerHTML=btn('close','キャンセル','ghost')+save('作成する')
+      return
     case 'login':case 'register':return auth(a==='register')
     case 'reveal':{
       const inp=el.closest('form').elements[v]
@@ -525,7 +621,7 @@ async function action(a,v,el){
     case 'account':return account()
     case 'password':
       return modal('パスワード変更',passwordInput('現在のパスワード','old',false)+passwordInput('新しいパスワード')+
-       '<small>15〜128文字で入力してください。</small>'+passwordInput('新しいパスワード（確認）','confirm')+save('変更して他の端末をログアウト'),'password')
+       '<small>8〜12文字推奨（最大128文字）。</small>'+passwordInput('新しいパスワード（確認）','confirm')+save('変更して他の端末をログアウト'),'password')
     case 'connect':location.assign((await api('google/start',{})).url);return
     case 'sync':return change('google/sync',{},r=>r.count+'件の予定を読み込みました。')
     case 'unlink':return confirmAction('連携を解除しますか？','取り込んだ予定と連携情報を削除します。Google 側の元の予定は残ります。','disconnect','','解除する',true)
@@ -548,20 +644,26 @@ async function action(a,v,el){
     case 'jump':setDay(v);if(tab!=='time')tab='calendar';break
     case 'day':return showDay(v)
     case 'clearNote':return confirmAction('メモを削除しますか？',pretty(v,true)+'の自分用メモを削除します。','deleteNote',v,'削除',true)
-    case 'deleteNote':return change('event/memo',{day:v,rev:S.notes[v].rev,text:''},'メモを削除しました。')
+    case 'deleteNote':return saveMemo(v,'')
     case 'search':return modal('予定の絞り込み',input('キーワード','query','search',query,'placeholder="タイトル・場所・詳細など" autofocus',false)+
-      `<label>種類<select name="category">${options({'':'すべて',personal:'個人予定',company:'組織の予定',assignment:'担当の仕事',...(!org?{google:'Google'}:{})},category)}</select></label>
+      `<label>種類<select name="category">${options({'':'すべて',company:'組織の予定',assignment:'担当の仕事',...(!org?{personal:'個人予定',google:'Google'}:{})},category)}</select></label>
       <small>表示中の期間を検索します。</small><div class="actions">${btn('reset','解除','ghost')}${save('絞り込む')}</div>`,'search')
     case 'reset':query=category='';hide();render();return
     case 'toTime':hide();setDay(v);tab='time';break
     case 'clearTime':start='09:00';end='10:00';filter='all';personQuery='';render();return
-    case 'blocked':return toast('非公開のため、時間帯のみ表示しています。')
     case 'assign':return editEvent(day,null,v)
     case 'new':return editEvent(v||day)
     case 'detail':return details(v)
     case 'edit':return editEvent(day,getEvent(v))
     case 'remove':return confirmAction('予定を削除しますか？',esc(getEvent(v).title),'delete',v,'削除する',true)
-    case 'delete':return change('event/delete',{id:v,rev:getEvent(v).rev},'予定を削除しました。')
+    case 'delete':{
+      try{return await change('event/delete',{id:v,rev:getEvent(v).rev},'予定を削除しました。')}
+      catch(e){
+        if(e.status!==409&&e.status!==404)throw e
+        hide();await load()
+        return toast(e.status===404?'すでに削除されています。':'内容が変わったため削除を中止しました。最新の予定を確認してください。')
+      }
+    }
     case 'acceptJob':case 'declineJob':
       return change('event/respond',{id:v,rev:getEvent(v).rev,state:a==='acceptJob'?'accepted':'declined'},
                     a==='acceptJob'?'承諾して予定を確定しました。':'依頼を辞退しました。')
@@ -621,7 +723,14 @@ sheet.addEventListener('cancel',e=>{
   if(locked)e.preventDefault()
   else {e.preventDefault();hide()}
 })
-document.addEventListener('submit',e=>{e.preventDefault();perform(()=>submit(e.target))})
+document.addEventListener('submit',e=>{
+  e.preventDefault()
+  const form=e.target
+  perform(async()=>{
+    form.inert=true
+    try{await submit(form)}finally{form.inert=false}
+  })
+})
 document.addEventListener('click',e=>{
   const el=e.target.closest('[data-act]')
   if(el)perform(()=>action(el.dataset.act,el.dataset.v,el))
@@ -641,24 +750,51 @@ document.addEventListener('change',e=>{
   if(t.form?.id==='pollCreate'&&t.name==='kind')resetOptions()
   if(t.closest('.filters')&&t.name!=='who')refreshLanes(t.name==='start')
 })
+function slotKey(){return [org,day,start,end].join('/')}
+function drawLanes(left){
+  $('#lanes').innerHTML=lanes()
+  if($('.lane-wrap'))$('.lane-wrap').scrollLeft=left??Math.max(0,(+start.slice(0,2)-1)*70)
+}
+async function requestSlots(left){
+  const epoch=++slotRequest,key=slotKey(),snapshot=S
+  const valid=()=>epoch===slotRequest&&snapshot===S&&tab==='time'&&key===slotKey()&&$('#lanes')
+  slotCache=null
+  drawLanes(left)
+  if(!start||!end||end<=start)return
+  try{
+    const r=await api('availability?'+new URLSearchParams({org,start:day+'T'+start,end:day+'T'+end}))
+    if(!valid())return
+    slotCache={key,busy:new Set(r.busy)}
+    drawLanes(left)
+  }catch(e){
+    if(valid())$('#lanes').innerHTML=`<p class="error">${esc(e.message)} ${btn('reload','再試行','link')}</p>`
+  }
+}
 function refreshLanes(move){
   start=$('.filters [name=start]').value;end=$('.filters [name=end]').value
   filter=$('.filters select').value;personQuery=$('.filters [name=who]').value
-  const left=$('.lane-wrap')?.scrollLeft||0
-  $('#lanes').innerHTML=lanes()
-  if($('.lane-wrap'))$('.lane-wrap').scrollLeft=move?Math.max(0,(+start.slice(0,2)-1)*70):left
+  const left=move?undefined:$('.lane-wrap')?.scrollLeft
+  if(slotCache?.key!==slotKey())return requestSlots(left)
+  drawLanes(left)
 }
 document.addEventListener('input',e=>{if(e.target.name==='who')refreshLanes(false)})
 for(const ev of ['keydown','pointerdown','input'])document.addEventListener(ev,()=>{lastAction=Date.now()})
 setInterval(()=>{
   if(!S)return
   if(Date.now()-lastAction>3600000){api('logout',{}).catch(()=>{});signout();return}
-  if(!document.hidden&&!locked&&!sheet.open&&!$('.shell.open')&&!document.activeElement.matches('input,select,textarea'))
+  if(!document.hidden&&!locked&&!sheet.open&&!roller.open&&!$('.shell.open')&&!document.activeElement.matches('input,select,textarea'))
     load(true).catch(()=>{})
 },45000)
 window.addEventListener('pageshow',e=>{if(e.persisted)location.reload()})
 async function boot(){
-  try{loginCode=(await api('bootstrap')).code;await load();if(S)readFragment()}
+  try{
+    const info=await api('bootstrap')
+    if(info.build!=='1.1'){
+      root.innerHTML='<div class="loading">画面とサーバーのバージョンが異なります。管理者に第1.1版への更新を依頼してください。</div>'
+      return
+    }
+    loginCode=info.code;await load();if(S)readFragment()
+  }
   catch{root.innerHTML='<div class="loading">サーバーに接続できません。ページを再読み込みしてください。</div>'}
 }
 boot()

@@ -23,11 +23,11 @@ if errorlevel 1 (
   echo Please install Python 3.12 or higher and recreate the virtual environment.
   goto fail
 )
-fc /b "server_private\requirements.txt" ".venv\koyomi-deps.txt" >nul 2>&1
+fc /b "server_private\requirements.txt" ".venv\yoteliq-deps.txt" >nul 2>&1
 if errorlevel 1 (
   ".venv\Scripts\python.exe" -m pip install --disable-pip-version-check -r "server_private\requirements.txt"
   if errorlevel 1 goto fail
-  copy /y "server_private\requirements.txt" ".venv\koyomi-deps.txt" >nul
+  copy /y "server_private\requirements.txt" ".venv\yoteliq-deps.txt" >nul
 )
 ".venv\Scripts\python.exe" start.py
 if errorlevel 1 goto fail

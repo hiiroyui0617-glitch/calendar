@@ -1,4 +1,4 @@
-/* Koyomi / shell, forms, calendar and schedule */
+/* Yoteliq / shell, forms, calendar and schedule */
 :root{
   --ink:#232a39;--muted:#717988;--line:#e4e6eb;--canvas:#f7f8fa;--accent:#d94a31;--tint:#fff0eb;
   --warm:#fffbf8;--shadow:0 1px 3px #262c430d;--radius:10px;
@@ -269,3 +269,49 @@ hr{width:100%;border:none;border-top:1px solid var(--line)}
 .date-title{padding:2px 0;letter-spacing:inherit;font-weight:700;gap:6px}
 .date-title svg{color:var(--muted)}
 @media(max-width:430px){.period{gap:5px}.period h1{font-size:18px}.date-title{gap:2px}}
+
+/* The keyboard fields stay available alongside the wheel chooser. */
+.chrono{position:relative;min-width:0}
+.chrono label{display:block}
+.chrono .roller-link{position:absolute;top:-3px;right:0;height:25px;gap:1px;
+  font-size:12px;color:#b13923;background:#fff1ed;padding:3px 6px;font-weight:650}
+.chrono .roller-link:hover{background:#fce0d8}
+.range .chrono{min-width:112px;flex:1}
+#choices .chrono{flex:1}
+#roller{width:min(435px,95vw)}
+#roller header{padding-block:12px}
+#roller .content{gap:13px}
+#roller small{text-align:center}
+.rollers{display:flex;gap:5px;justify-content:center}
+.reel{min-width:0;flex:1;text-align:center}
+.reel.part-year{flex:1.48}
+.reel b{display:block;font-size:13px;color:var(--muted);padding:0 0 8px}
+.reel [role=spinbutton]{
+  position:relative;overflow-y:auto;scroll-snap-type:y mandatory;overscroll-behavior:contain;
+  scrollbar-width:none;height:200px;padding:80px 0;outline-offset:2px;
+  border-radius:9px;background:linear-gradient(to bottom,#fff 0%,#fff 40%,#fff0eb 40%,#fff0eb 60%,#fff 60%);
+  -webkit-mask-image:linear-gradient(transparent,#000 32%,#000 68%,transparent);
+  mask-image:linear-gradient(transparent,#000 32%,#000 68%,transparent)
+}
+.reel [role=spinbutton]::-webkit-scrollbar{display:none}
+.reel [role=spinbutton]:focus-visible{outline:2px solid #84ace0}
+.reel [data-number]{height:40px;line-height:40px;scroll-snap-align:center;cursor:pointer;font-size:17px;color:#5c6675;user-select:none}
+.reel [data-number].focus{color:#b13923;font-weight:750;font-size:19px}
+.version{display:flex;gap:10px;align-items:start;padding:11px 13px;border:1px solid #dce0e6;border-radius:10px;cursor:pointer}
+.version+.version{margin-top:6px}
+.version b,.version .pre{display:block}
+.version .pre{padding-top:4px;font-size:14px;font-weight:400;overflow-wrap:anywhere}
+.version:has(:checked){background:var(--tint);border-color:var(--accent)}
+.version span{min-width:0}
+#review summary{color:var(--muted)}
+#review .actions{flex-wrap:wrap}
+@media(max-width:650px){
+  .filters .range .chrono{flex:1;min-width:0}
+  .chrono .roller-link{font-size:12px}
+  .chrono input{max-width:100%}
+  #roller .content{padding:14px}
+}
+@media(max-width:365px){
+  .date-pair{grid-template-columns:1fr}
+  .chrono .roller-link{padding-inline:4px}
+}

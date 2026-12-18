@@ -36,7 +36,7 @@ def main():
     server = uvicorn.Server(config)
     if '--no-browser' not in sys.argv:
         threading.Thread(target=ready_browser,args=(server,),daemon=True).start()
-    print('Koyomi  ' + URL + '    Ctrl+C で停止')
+    print('Yoteliq  ' + URL + '    Ctrl+C で停止')
     try:
         server.run()
     except SystemExit as exc:

@@ -23,7 +23,7 @@ const paths = {
   eye:'M2 12Q12-3 22 12 12 27 2 12Zm13 0a3 3 0 1 1-6 0 3 3 0 1 1 6 0Z'
 }
 export const icon=(name,size=18)=>`<svg aria-hidden="true" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${paths[name]}"/></svg>`
-export const brand=`<div class="brand"><img src="/static/mark.svg" width="34" height="34" alt="">Koyomi</div>`
+export const brand=`<div class="brand"><img src="/static/mark.svg" width="34" height="34" alt="">Yoteliq</div>`
 export const esc=v=>String(v??'').replace(/[&<>"']/g,s=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[s]))
 export const btn=(action,label,cls='',value='',title='')=>`<button type="button" class="${cls}" data-act="${action}" data-v="${esc(value)}" ${title?'title="'+esc(title)+'" aria-label="'+esc(title)+'"':''}>${label}</button>`
 export const ib=(a,i,title,v='',cls='')=>btn(a,icon(i),'icon '+cls,v,title)
@@ -55,7 +55,11 @@ export const stateText={pending:'回答待ち',accepted:'承諾済み',declined:
 export const pollTypes={event:'日程調整',job:'担当者募集',survey:'アンケート'}
 export const options=(obj,v)=>Object.entries(obj).map(([k,t])=>`<option value="${esc(k)}" ${k===v?'selected':''}>${esc(t)}</option>`).join('')
 export const empty=(i,t,extra='')=>`<div class="empty">${icon(i,30)}<strong>${t}</strong>${extra}</div>`
-export const input=(title,name,type='text',value='',attrs='',req=true)=>`<label>${title}<input name="${name}" type="${type}" value="${esc(value)}" ${req?'required':''} ${attrs}></label>`
+export const input=(title,name,type='text',value='',attrs='',req=true)=>{
+  const field=`<label>${title}<input name="${name}" type="${type}" value="${esc(value)}" ${req?'required':''} ${attrs}></label>`
+  if(!['time','date','datetime-local'].includes(type))return field
+  return `<div class="chrono">${field}${btn('wheels','選択'+icon('down',13),'roller-link','',title+'をスクロールで選択')}</div>`
+}
 export const save=label=>`<button type="submit" class="primary">${label}</button>`
 export const box=(name,label,checked=false,v='yes',type='checkbox')=>`<label class="choice"><input name="${name}" type="${type}" value="${esc(v)}" ${checked?'checked':''}>${label}</label>`
 export const badge=(txt,cls='')=>`<span class="pill ${cls}">${esc(txt)}</span>`
