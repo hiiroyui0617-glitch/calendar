@@ -1,5 +1,4 @@
 """Start the local desktop preview. The server distribution is supplied separately."""
-import socket
 import sys
 import threading
 import time
@@ -31,11 +30,6 @@ def main():
         import uvicorn
     except ImportError:
         sys.exit('先に server_private/requirements.txt をインストールしてください。')
-    with socket.socket() as probe:
-        try:
-            probe.bind(('127.0.0.1', 8000))
-        except OSError:
-            sys.exit('このPCでポート8000が使用中です。起動済みの画面を確認してください。')
     sys.path.insert(0,str(SERVER))
     config = uvicorn.Config('main:app',host='127.0.0.1',port=8000,
                             access_log=False,proxy_headers=False,server_header=False)
@@ -43,7 +37,14 @@ def main():
     if '--no-browser' not in sys.argv:
         threading.Thread(target=ready_browser,args=(server,),daemon=True).start()
     print('Koyomi  ' + URL + '    Ctrl+C で停止')
-    server.run()
+    try:
+        server.run()
+    except SystemExit as exc:
+        if exc.code:
+            print('起動できません。ポート8000の使用状況と上記のエラーを確認してください。')
+        raise
+    if not server.started:
+        sys.exit('サーバーが起動しませんでした。フォルダーの配置と設定を確認してください。')
 
 
 if __name__=='__main__':
