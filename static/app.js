@@ -111,7 +111,7 @@ function auth(register) {
   root.innerHTML=`<main class="gate"><section class="entrance">
     ${brand}
     <div class="gate-form"><h1>${register?'アカウントを作成':'ログイン'}</h1>
-      <p class="sub">${register?'管理者が利用を許可したメールアドレスをお使いください。登録後に確認メールが届きます。':'社内のメールアドレスでログインしてください。'}</p>
+      <p class="sub">${register?'会社のメールアドレスをお使いください。登録後に確認メールが届きます。':'社内のメールアドレスでログインしてください。'}</p>
       <form id="${register?'register':'login'}">
         ${input('メールアドレス','email','email','','maxlength="254" autocomplete="username" placeholder="name@example.com"')}
 
@@ -685,7 +685,7 @@ async function action(a,v,el){
     case 'withdraw':return change('org/withdraw',{id:v},'申請を取り下げました。')
     case 'invite':
       return modal('メンバーを招待',`<form id="idInvite">${input('個人IDで招待','target','text','','placeholder="相手の個人IDを貼り付け" maxlength="128"')}
-        <small>相手が招待を承諾すると参加します。利用許可済みの相手の個人IDを正確に入力してください。</small>${save('招待を送る')}</form>
+        <small>相手が招待を承諾すると参加します。登録済みの相手の個人IDを正確に入力してください。</small>${save('招待を送る')}</form>
         <hr><h3>リンクで招待</h3><p class="sub">最長48時間以内に1人が申請できます。管理者の承認後に参加します。</p>${btn('makeLink',icon('link')+'参加リンクを発行','outline')}`)
     case 'makeLink':{
       const r=await change('org/link',{org})

@@ -5,7 +5,7 @@ umask 077
 cd "$(dirname "$0")"
 mode=${1:-check}
 case "$mode" in check|publish|update) ;; *) echo 'check / publish / update のいずれかを指定してください。'; exit 2;; esac
-archive="${YOTELIQ_ZIP:-$HOME/Yoteliq_Spark_Private_1.zip}"
+archive="${YOTELIQ_ZIP:-$HOME/Yoteliq_Spark_Private_2.zip}"
 if ! test -f "$archive"; then echo "管理者用ZIPをホームにアップロードしてください。 $archive" >&2; exit 1; fi
 for cmd in firebase node npm unzip java; do command -v "$cmd" >/dev/null || { echo "$cmd が必要です";exit 1; };done
 if [[ "$mode" != check ]];then
@@ -23,9 +23,9 @@ cp firebase.json "$work/"
 cp -R tests "$work/"
 mv "$work/tests" "$work/public/tests"
 cd "$work"
-echo "d026a9f9920be81b5ee422f018436da4d7c093de3edb7cadcfb87c8112acda4f  $archive" | sha256sum --check --status || { echo "ZIP を確認してください。";exit 1; }
+echo "4b6d3cafa1871709ffda4b273b39612127408d151e7c75d5d8ffbef86c89baaf  $archive" | sha256sum --check --status || { echo "ZIP を確認してください。";exit 1; }
 unzip -q "$archive"
-test "$(cat secure/version)" = 1
+test "$(cat secure/version)" = 2
 echo '1/4　画面の組み立て'
 npm ci --ignore-scripts --no-audit --no-fund
 node_modules/.bin/esbuild public/static/app.js --bundle --minify --format=esm --target=es2022 --outfile=dist/static/app.js
