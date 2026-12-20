@@ -1,3 +1,4 @@
+import {invoke} from '../../secure/client.mjs'
 import {eventGroups,mergeEdit,openWheels} from './edit.js'
 import {icon,brand,esc,btn,ib,days,pad,japanNow,iso,dateOf,add,dow,first,shift,gridStart,pretty,
   dates,overlaps,timeText,fmt,stamp,roles,types,stateText,pollTypes,options,empty,input,save,box,badge,profile} from './ui.js'
@@ -11,9 +12,11 @@ const tabIcons={calendar:'cal',time:'clock',jobs:'job',polls:'poll',team:'users'
 const colors={blue:'ブルー',teal:'グリーン',orange:'オレンジ',plum:'パープル',pink:'ピンク',slate:'グレー'}
 const fragment=location.hash
 let joinToken=fragment.match(/^#join=([A-Za-z0-9_-]{43})$/)?.[1]
+if(joinToken)sessionStorage.setItem('yqJoin',joinToken)
+else joinToken=sessionStorage.getItem('yqJoin')
 if(fragment) history.replaceState(null,'','/')
 let S, org='', tab='calendar', view='month', day=today(), mini=day, query='', category='', filter='all'
-let start='09:00', end='10:00', personQuery='', loginCode=false, serial=0, locked=false
+let start='09:00', end='10:00', personQuery='', serial=0, locked=false
 let slotCache,slotRequest=0
 let lastReminder='', toastTimer, eventDraft, lastAction=Date.now()
 const active=()=>S.orgs.find(o=>o.id===org)
@@ -38,19 +41,18 @@ function error(msg) {
   if(target){target.textContent=msg;target.scrollIntoView({block:'nearest'})}
   else toast(msg)
 }
-async function api(path,body) {
-  const headers={'X-Calendar':'1'}
-  if(S)headers['X-Actor']=S.me.id
-  const params={headers,method:body?'POST':'GET'}
-  if(body){headers['Content-Type']='application/json';params.body=JSON.stringify(body)}
-  const r=await fetch('/api/'+path,params)
-  const data=await r.json().catch(()=>({}))
-  if(!r.ok){
-    if(r.status===401 && S){signout();toast('セッションが終了しました。再度ログインしてください。')}
-    throw Object.assign(new Error(data.detail||'処理を完了できません。再度お試しください。'),{status:r.status,current:data.current})
-  }
-  return data
+async function api(path,body){
+ const [op,args]=path.split('?')
+ const p=body||Object.fromEntries(new URLSearchParams(args))
+ if(op==='availability')return {busy:S.members.filter(m=>S.events.some(e=>e.busy&&affected(e,m.id)&&overlaps(e,p.start,p.end))).map(m=>m.id)}
+ if(op.startsWith('poll/'))p.org=org
+ if(op.startsWith('event/')&&p.id)p.org=getEvent(p.id)?.org??p.org??org
+ try{return await invoke(op,p,S?.me.id)}catch(e){
+  if(e.status===401&&S)signout()
+  throw e
+ }
 }
+
 function signout() {
   slotRequest++;slotCache=null;serial++; S=null;org='';tab='calendar';view='month';day=mini=today()
   query=category=personQuery='';filter='all';start='09:00';end='10:00';eventDraft=null
@@ -64,6 +66,7 @@ async function load(auto=false) {
     data=await api('view?'+new URLSearchParams({org,start:begin,end:add(begin,42),active:!auto}))
   }catch(e){
     if(current!==serial||auto&&(locked||sheet.open||roller.open))return
+    if(e.status===403&&!org){signout();toast(e.message);return}
     if(e.status===403 && org){org='';tab='calendar';hide();toast(e.message);return load()}
     if(e.status===401){if(!S)auth(false);return}
     if(auto){toast('更新できません。通信状態を確認してください。');return}
@@ -108,18 +111,16 @@ function auth(register) {
   root.innerHTML=`<main class="gate"><section class="entrance">
     ${brand}
     <div class="gate-form"><h1>${register?'アカウントを作成':'ログイン'}</h1>
-      <p class="sub">${joinToken?'ログイン後に組織への参加を申請できます。':register?'個人IDは登録後に発行されます。':'個人IDとパスワードを入力してください。'}</p>
+      <p class="sub">${register?'管理者が利用を許可したメールアドレスをお使いください。登録後に確認メールが届きます。':'社内のメールアドレスでログインしてください。'}</p>
       <form id="${register?'register':'login'}">
-        ${register?input('名前','name','text','','maxlength="40" placeholder="例　山田 太郎" autocomplete="name"')+
-          input('役職','position','text','','maxlength="40" placeholder="例　営業部 主任" autocomplete="organization-title"')+
-          (loginCode?input('社内登録コード','code','text','','autocomplete="off"'):''):
-          input('個人ID','id','text','','maxlength="32" autocomplete="username" placeholder="K-XXXXXXXXXXXX" autocapitalize="characters"')}
+        ${input('メールアドレス','email','email','','maxlength="254" autocomplete="username" placeholder="name@example.com"')}
+
         ${passwordInput('パスワード','password',register)}
         ${register?'<small>8〜12文字推奨（最大128文字）。使い回しは避けてください。</small>'+passwordInput('パスワード（確認）','confirm'):''}
         <div class="error" role="alert"></div>
         ${save(register?'アカウントを作成':'ログイン')}
       </form>
-      <div class="gate-link">${register?'登録済みの方は':'初めての方は'}${btn(register?'login':'register',register?'ログイン':'アカウントを作成','link')}</div>
+      <div class="gate-link">${register?'登録済みの方は':'初めての方は'}${btn(register?'login':'register',register?'ログイン':'アカウントを作成','link')}</div><div class="gate-link">${register?'':btn('resetPassword','パスワードを忘れた方','link')}</div>
     </div>
     <small class="gate-foot">${icon('lock',14)} 社内専用　日本標準時（JST）</small>
   </section>
@@ -233,7 +234,7 @@ function timeline(){
       <label>空き状況<select name="filter">${options({all:'全員',free:'予定なし',busy:'予定あり'},filter)}</select></label>
       ${input('メンバー','who','search',personQuery,'placeholder="名前・役職で検索" maxlength="40"',false)}
       ${btn('clearTime','リセット','link')}</div><div id="lanes" aria-live="polite"></div>
-      <div class="hint">${icon('lock',14)} 横棒は組織の予定と確定した仕事です。個人予定は指定した時間の空き判定だけに反映します。</div>`
+      <div class="hint">${icon('lock',14)} 横棒は組織の予定と確定した仕事です。空き判定はこの組織内だけです。個人予定は本人が承諾するときに照合します。</div>`
 }
 function lanes() {
   if(!start||!end||end<=start)return empty('clock','開始時刻より後の終了時刻を選んでください。')
@@ -299,7 +300,7 @@ function teamView(){
     <div class="roster">${S.members.map(m=>`<div class="person">${profile(m,m.position+'　'+m.id)}${badge(roles[m.role])}
       ${m.id!==S.me.id&&m.manageable?btn('member','管理','outline small',m.id):''}</div>`).join('')}</div>
     ${manager()?pendingList():''}
-    ${own?`<details><summary>組織の操作履歴（直近40件）</summary>${S.log.map(l=>`<p class="log">${stamp(l.at)}　${esc(member(l.actor)?.name||l.actor)}　${esc(l.action)}</p>`).join('')}</details>`:''}`
+    `
 }
 function pendingList(){
   return `<h3 class="gap">参加申請・招待中</h3>${S.pending.map(i=>`<div class="person"><span class="byline">
@@ -333,7 +334,7 @@ function details(id){
     ${e.location?`<p class="info">${icon('pin')}${esc(e.location)}</p>`:''}
     <p class="pre">${esc(e.description)}</p>
     ${e.kind==='personal'?'<small>この予定は自分だけに表示されます。</small>':''}
-    ${e.kind==='google'?'<small>変更は Google カレンダーで行い、アカウント設定から更新してください。</small>':''}
+    
     ${!e.busy?'<small>空き時間に含める予定です。</small>':''}
     ${answer?'<p class="sub">承諾すると組織に担当者と内容が共有され、予定に追加されます。</p>':''}
     <div class="actions">${cancel?btn('cancelJob','依頼を取り消す','ghost red',id):''}
@@ -359,7 +360,7 @@ function editEvent(d,old,assignee=''){
     ${input('場所（任意）','location','text',old?.location,'maxlength="160" placeholder="会議室・訪問先など"',false)}
     <label>詳細（任意）<textarea name="description" rows="2" maxlength="2000">${esc(old?.description)}</textarea></label>
     <fieldset class="color-list"><legend>色</legend>${Object.entries(colors).map(([c,name])=>`<label class="swatch ${c}" title="${name}"><input type="radio" value="${c}" name="color" aria-label="${name}" ${(old?.color||(assignee?'orange':org?'teal':'blue'))===c?'checked':''}>${icon('check',16)}</label>`).join('')}</fieldset>
-    <div id="personal-options"><small>組織には表示しません。「予定あり」にすると、空き時間の検索と仕事の依頼で重複を防げます。</small></div>
+    <div id="personal-options"><small>組織には表示しません。「予定あり」にすると、仕事の承諾時に重複を確認します。</small></div>
     <div id="org-options"><small>${assignee?'承諾後、組織内に内容と担当者を表示します。':'この組織のメンバー全員に詳細が表示されます。'}</small></div>
     ${assignee?'':box('busy','<span id="busy-label"></span>',old?!!old.busy:true)}
     <div class="actions">${btn('close','キャンセル','ghost')}${save(assignee?'依頼を送る':old?'変更を保存':'作成する')}</div>`,'event')
@@ -371,7 +372,7 @@ function eventOptions(){
   for(const t of [f.start,f.end]){t.closest('.chrono').hidden=t.disabled=f.allday.checked}
   $('#personal-options').hidden=k!=='personal'
   $('#org-options').hidden=k==='personal'
-  if(f.busy)$('#busy-label').textContent=k==='company'?'全員を「予定あり」にする':'空き時間の検索で「予定あり」にする'
+  if(f.busy)$('#busy-label').textContent=k==='company'?'全員を「予定あり」にする':'仕事の承諾時に重複を確認する'
   if(f.repeat){
     f.count.closest('label').hidden=f.count.disabled=f.repeat.value==='none'
     $('.repeat-note').hidden=f.repeat.value==='none'
@@ -395,7 +396,7 @@ function resetOptions() {
   $('#choices').innerHTML=''
   for(let i=0;i<(k==='job'?3:2);i++)newOption(k==='job'?['対応できます','時間次第で可能','対応できません'][i]:'')
   $('#pollCreate').elements.multiple.checked=k==='event'
-  $('#poll-hint').textContent=k==='survey'?'ほかの人には集計数だけが表示されます。再回答のため回答とIDをサーバーで関連付けます。':'回答者の名前を組織内に表示します。投票だけで予定は確定しません。'
+  $('#poll-hint').textContent='すべて記名式です。選択肢ごとに回答者名が組織内に表示されます。'
 }
 function newOption(value='') {
   const count=$('#choices').childElementCount
@@ -425,37 +426,32 @@ function inbox() {
   modal('通知',`<h3>まもなく開始</h3>
     ${S.reminders.map(e=>btn('reminder',icon('clock')+fmt(e.start)+'　'+esc(e.title),'note',e.start.slice(0,10))).join('')||'<p class="sub">15分以内に始まる予定はありません。</p>'}
     <h3>組織への招待</h3>${S.invites.map(i=>`<article><b>${esc(i.name)}</b>
-    ${i.pending?badge('承認待ち')+btn('withdraw','申請を取り下げる','ghost',i.id):`<small>参加すると、指定時間に空いているかがメンバーに伝わります。個人予定は掲載されません。</small>
+    ${i.pending?badge('承認待ち')+btn('withdraw','申請を取り下げる','ghost',i.id):`<small>参加すると組織内の予定を共有します。個人予定は掲載されません。</small>
       <div class="actions">${btn('declineInvite','辞退','ghost',i.id)}${btn('acceptInvite','参加する','primary',i.id)}</div>`}</article>`).join('')||'<p class="sub">招待はありません。</p>'}
     <h3>未回答の依頼</h3>${pending.map(j=>row(j,j.start.slice(0,10))).join('')||'<p class="sub">未回答の依頼はありません。</p>'}
     ${requests.length?btn('tab','参加申請を確認（'+requests.length+'件）','outline','team'):''}`)
 }
 function account(){
-  const g=S.google
+
   modal('アカウント設定',`<div class="idbox">個人ID <b>${S.me.id}</b>${ib('copy','copy','個人IDをコピー',S.me.id)}</div>
     <form id="profile">${input('名前','name','text',S.me.name,'maxlength="40"')}${input('役職','position','text',S.me.position,'maxlength="40"')}
     <div class="actions">${btn('password','パスワード変更','ghost')}${save('保存')}</div></form>
-    <hr><h3>Google カレンダー</h3>
-    <p class="sub">メインカレンダーの前30日〜先180日を読み取ります。組織では指定時間の空き判定にのみ使用します。</p>
-    ${g.connected?`<small>最終更新　${fmt(g.synced)}（手動更新）</small>
-      <div class="actions">${btn('unlink','連携解除','ghost red')}${g.enabled?btn('sync',icon('refresh')+'今すぐ更新','outline'):''}</div>`:
-      g.enabled?btn('connect','Google と連携する','outline'):'<small>サーバーでの連携設定が完了すると利用できます。</small>'}
+
     <hr>${btn('logout',icon('exit')+'ログアウト','ghost red')}`)
 }
 function join(link=''){
-  modal('招待リンクで参加',`<p class="sub">管理者の承認後に参加します。参加すると、指定時間に空いているかがメンバーに伝わります。送信元をご確認ください。</p>
+  modal('招待リンクで参加',`<p class="sub">管理者の承認後に参加します。参加すると組織内の予定を共有します。送信元をご確認ください。</p>
     ${input('参加リンク','url','url',link,'placeholder="受け取ったリンクを貼り付け"')}
     <div class="actions">${save('参加先を確認')}</div>`,'join')
 }
 function welcome(id){
-  modal('アカウントを作成しました',`<p>次回のログインに必要な個人IDです。安全な場所に保存してください。</p>
+  modal('アカウントを作成しました',`<p>招待に使用する個人IDです。ログインにはメールアドレスを使います。</p>
    <div class="idbox"><b>${id}</b>${btn('copy',icon('copy')+'コピー','outline small',id)}</div>
    <div class="actions">${btn('begin',joinToken?'参加申請へ':'カレンダーを開く','primary')}</div>`)
 }
 function readFragment(){
-  if(joinToken){join(location.origin+'/#join='+joinToken);joinToken=''}
-  else if(fragment==='#google-ok')toast('Google カレンダーを取り込みました。')
-  else if(fragment==='#google-error')toast('連携できませんでした。認証または設定を確認してください。')
+  if(joinToken){sessionStorage.removeItem('yqJoin');join(location.origin+'/#join='+joinToken);joinToken=''}
+
 }
 function switchSpace(id) {
   org=id;tab='calendar';view='month';mini=day
@@ -540,21 +536,25 @@ function chooseChanges(data) {
   return saveEdit(path,current,selected)
 }
 
-
 async function submit(form){
   const data=new FormData(form)
   const p=Object.fromEntries(data)
   switch(form.getAttribute('id')){
     case 'resolve':return chooseChanges(data)
+    case 'resetPassword':
+      await api('reset',p);hide();return toast('登録済みのアドレスに再設定の案内を送信します。')
+    case 'enroll':{
+      const r=await api('enroll',p);await load();return welcome(r.id)
+    }
     case 'register':
     case 'login': {
-      if(form.getAttribute('id')==='register'&&p.password!==p.confirm)return error('パスワードが一致しません。')
-      delete p.confirm
-      const r=await api(form.getAttribute('id'),p)
-      await load()
-      if(form.getAttribute('id')==='register')welcome(r.id);else readFragment()
-      return
+      if(form.id==='register'&&p.password!==p.confirm)return error('パスワードが一致しません。')
+      const r=await api(form.id,p)
+      if(r.verify){auth(false);return error('確認メールのリンクを開いてからログインしてください。')}
+      if(!r.enrolled)return enroll()
+      await load();readFragment();return
     }
+
     case 'pickDay':hide();setDay(p.date);return load()
     case 'orgCreate':
       return change('org/create',p,'組織を作成しました。',r=>switchSpace(r.org))
@@ -565,7 +565,7 @@ async function submit(form){
       const raw=u.hash.match(/^#join=([A-Za-z0-9_-]{43})$/)?.[1]
       if(u.origin!==location.origin||!raw)return error('このサーバーの招待リンクを指定してください。')
       const target=await api('org/preview',{token:raw})
-      return confirmAction('参加先を確認','「'+esc(target.name)+'」に参加を申請します。承認後にあなたの空き状況が共有されます。','sendJoin',raw,'申請する')
+      return confirmAction('参加先を確認','「'+esc(target.name)+'」に参加を申請します。承認後に組織内の予定を共有します。','sendJoin',raw,'申請する')
     }
     case 'idInvite':
       return change('org/invite',{org,...p},'指定した個人IDに招待を送りました。')
@@ -593,7 +593,7 @@ async function submit(form){
       return change('account/profile',{...p,version:S.me.version},'プロフィールを保存しました。')
     case 'password':
       if(p.password!==p.confirm)return error('新しいパスワードが一致しません。')
-      return change('account/password',{old:p.old,password:p.password},'変更しました。他の端末からはログアウトしました。')
+      return change('account/password',{old:p.old,password:p.password},'パスワードを変更しました。')
   }
 }
 async function action(a,v,el){
@@ -621,15 +621,9 @@ async function action(a,v,el){
     case 'account':return account()
     case 'password':
       return modal('パスワード変更',passwordInput('現在のパスワード','old',false)+passwordInput('新しいパスワード')+
-       '<small>8〜12文字推奨（最大128文字）。</small>'+passwordInput('新しいパスワード（確認）','confirm')+save('変更して他の端末をログアウト'),'password')
-    case 'connect':location.assign((await api('google/start',{})).url);return
-    case 'sync':return change('google/sync',{},r=>r.count+'件の予定を読み込みました。')
-    case 'unlink':return confirmAction('連携を解除しますか？','取り込んだ予定と連携情報を削除します。Google 側の元の予定は残ります。','disconnect','','解除する',true)
-    case 'disconnect':{
-      const r=await change('google/disconnect',{},'連携を解除しました。')
-      if(!r.revoked)modal('Google 側の確認が必要です','<p>このアプリのデータを削除しました。Google アカウントの接続管理からアクセス権を取り消してください。</p>')
-      return
-    }
+       '<small>8〜12文字推奨（最大128文字）。</small>'+passwordInput('新しいパスワード（確認）','confirm')+save('変更する'),'password')
+    case 'resetPassword':return modal('パスワードを再設定',input('メールアドレス','email','email')+save('再設定メールを送る'),'resetPassword')
+
     case 'inbox':return inbox()
     case 'reminder':hide();switchSpace('');setDay(v);await load();showDay(v);return
     case 'pickDay':return modal('日付に移動',input('日付','date','date',day,'min="1901-01-01" max="2199-12-31"')+save('移動する'),'pickDay')
@@ -646,7 +640,7 @@ async function action(a,v,el){
     case 'clearNote':return confirmAction('メモを削除しますか？',pretty(v,true)+'の自分用メモを削除します。','deleteNote',v,'削除',true)
     case 'deleteNote':return saveMemo(v,'')
     case 'search':return modal('予定の絞り込み',input('キーワード','query','search',query,'placeholder="タイトル・場所・詳細など" autofocus',false)+
-      `<label>種類<select name="category">${options({'':'すべて',company:'組織の予定',assignment:'担当の仕事',...(!org?{personal:'個人予定',google:'Google'}:{})},category)}</select></label>
+      `<label>種類<select name="category">${options({'':'すべて',company:'組織の予定',assignment:'担当の仕事',...(!org?{personal:'個人予定'}:{})},category)}</select></label>
       <small>表示中の期間を検索します。</small><div class="actions">${btn('reset','解除','ghost')}${save('絞り込む')}</div>`,'search')
     case 'reset':query=category='';hide();render();return
     case 'toTime':hide();setDay(v);tab='time';break
@@ -683,16 +677,16 @@ async function action(a,v,el){
     case 'transfer':return confirmAction('所有権を移譲しますか？',esc(member(v).name)+' さんが新しい所有者となり、あなたは管理者になります。','doTransfer',v,'移譲する',true)
     case 'doTransfer':return change('org/transfer',{org,target:v},'所有権を移譲しました。')
     case 'kick':case 'leave':return confirmAction(a==='kick'?'メンバーを除名しますか？':'組織を退出しますか？',
-      esc(a==='kick'?member(v).name:active().name)+' ／ 組織内の回答と担当中の仕事は解除されます。',a==='kick'?'removeMember':'leaveNow',v,a==='kick'?'除名':'退出',true)
+      esc(a==='kick'?member(v).name:active().name)+' ／ 退出後、組織の予定は見られません。過去の回答や依頼は保存され、再参加時に再表示されます。',a==='kick'?'removeMember':'leaveNow',v,a==='kick'?'除名':'退出',true)
     case 'removeMember':return change('org/remove',{org,target:v},'メンバーを除名しました。')
     case 'leaveNow':return change('org/leave',{org},'退出しました。',()=>switchSpace(''))
     case 'join':return join()
     case 'sendJoin':return change('org/join',{token:v},'参加を申請しました。管理者の承認をお待ちください。')
     case 'withdraw':return change('org/withdraw',{id:v},'申請を取り下げました。')
     case 'invite':
-      return modal('メンバーを招待',`<form id="idInvite">${input('個人IDで招待','target','text','','placeholder="K-XXXXXXXXXXXX" maxlength="14"')}
-        <small>相手が招待を承諾すると参加します。</small>${save('招待を送る')}</form>
-        <hr><h3>リンクで招待</h3><p class="sub">48時間以内に1人が申請できます。管理者の承認後に参加します。</p>${btn('makeLink',icon('link')+'参加リンクを発行','outline')}`)
+      return modal('メンバーを招待',`<form id="idInvite">${input('個人IDで招待','target','text','','placeholder="相手の個人IDを貼り付け" maxlength="128"')}
+        <small>相手が招待を承諾すると参加します。利用許可済みの相手の個人IDを正確に入力してください。</small>${save('招待を送る')}</form>
+        <hr><h3>リンクで招待</h3><p class="sub">最長48時間以内に1人が申請できます。管理者の承認後に参加します。</p>${btn('makeLink',icon('link')+'参加リンクを発行','outline')}`)
     case 'makeLink':{
       const r=await change('org/link',{org})
       const link=location.origin+'/#join='+r.token
@@ -784,17 +778,21 @@ setInterval(()=>{
   if(Date.now()-lastAction>3600000){api('logout',{}).catch(()=>{});signout();return}
   if(!document.hidden&&!locked&&!sheet.open&&!roller.open&&!$('.shell.open')&&!document.activeElement.matches('input,select,textarea'))
     load(true).catch(()=>{})
-},45000)
+},300000)
 window.addEventListener('pageshow',e=>{if(e.persisted)location.reload()})
+function enroll(){
+ root.innerHTML=`<main class="gate"><section class="entrance">${brand}
+ <div class="gate-form"><h1>プロフィールの登録</h1><p class="sub">この名前と役職は参加した組織のメンバーに表示されます。</p>
+ <form id="enroll">${input('名前','name','text','','maxlength="40"')}${input('役職','position','text','','maxlength="40"')}
+ <div class="error" role="alert"></div>${save('カレンダーを始める')}</form>${btn('logout','ログアウト','link')}</div></section>
+ <section class="art"><h2>自分の予定とチームの予定を、一つの場所で。</h2></section></main>`
+}
 async function boot(){
-  try{
-    const info=await api('bootstrap')
-    if(info.build!=='1.1'){
-      root.innerHTML='<div class="loading">画面とサーバーのバージョンが異なります。管理者に第1.1版への更新を依頼してください。</div>'
-      return
-    }
-    loginCode=info.code;await load();if(S)readFragment()
-  }
-  catch{root.innerHTML='<div class="loading">サーバーに接続できません。ページを再読み込みしてください。</div>'}
+ try{
+   const r=await api('bootstrap')
+   if(!r.enrolled)return enroll()
+   await load();if(S)readFragment()
+ }catch(e){auth(false);if(e.status!==401)error(e.message)}
 }
 boot()
+

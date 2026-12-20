@@ -36,3 +36,12 @@ server_private/
 *.env
 *.toml
 *.crt
+
+# Firebase build and private deployment files
+secure/
+dist/
+.firebase/
+firestore.rules
+*.rules
+*.zip
+*serviceAccount*.json

@@ -315,3 +315,4 @@ hr{width:100%;border:none;border-top:1px solid var(--line)}
   .date-pair{grid-template-columns:1fr}
   .chrono .roller-link{padding-inline:4px}
 }
+.idbox b,.byline small{overflow-wrap:anywhere;min-width:0}.gate-link+.gate-link{margin-top:4px}.gate-form input,.gate-form button{font-size:16px}.gate-form .error{line-height:1.6}
