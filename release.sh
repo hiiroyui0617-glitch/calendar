@@ -5,7 +5,7 @@ umask 077
 cd "$(dirname "$0")"
 mode=${1:-check}
 case "$mode" in check|publish|update) ;; *) echo 'check / publish / update のいずれかを指定してください。'; exit 2;; esac
-archive="${YOTELIQ_ZIP:-$HOME/Yoteliq_Spark_Private_6.zip}"
+archive="${YOTELIQ_ZIP:-$HOME/Yoteliq_Spark_Private_7.zip}"
 if ! test -f "$archive"; then echo "管理者用ZIPをホームにアップロードしてください。 $archive" >&2; exit 1; fi
 for cmd in firebase node npm unzip java curl; do command -v "$cmd" >/dev/null || { echo "$cmd が必要です";exit 1; };done
 if [[ "$mode" != check ]];then
@@ -23,6 +23,9 @@ fi
 if [[ -n "$sync_url" || "$mode" != check ]]; then
   [[ "$sync_url" =~ ^https://script[.]google[.]com/(a/macros/[a-zA-Z0-9.-]+|macros)/s/[A-Za-z0-9_-]{12,}/exec$ ]] || { echo 'Apps Script の /exec URL を確認してください。';exit 1; }
 fi
+google_id="${YOTELIQ_GOOGLE_ID:-}"
+if [[ -z "$google_id" && -f "$HOME/.yoteliq-google-id" ]]; then google_id=$(cat "$HOME/.yoteliq-google-id"); fi
+if [[ -n "$google_id" && ! "$google_id" =~ ^[0-9]+-[A-Za-z0-9_-]+[.]apps[.]googleusercontent[.]com$ ]];then echo 'Google のウェブクライアント ID を確認してください。';exit 1;fi
 vapid="${YOTELIQ_VAPID:-}"
 if [[ -z "$vapid" && -f "$HOME/.yoteliq-vapid" ]]; then vapid=$(cat "$HOME/.yoteliq-vapid"); fi
 if [[ -n "$vapid" && ! "$vapid" =~ ^B[A-Za-z0-9_-]{86}$ ]];then echo 'Web Push 公開鍵を確認してください。';exit 1;fi
@@ -39,12 +42,12 @@ cp firebase.json "$work/"
 cp -R tests "$work/"
 mv "$work/tests" "$work/public/tests"
 cd "$work"
-echo "ca237bf611d256cf2faba7ecb64eb754f0f5dae492fe9c127fb027a87e5d53b4  $archive" | sha256sum --check --status || { echo "ZIP を確認してください。";exit 1; }
+echo "abfdee82b859e10a7702458500cf816e3f5c2a22c5c2259eb623ffd694c711cd  $archive" | sha256sum --check --status || { echo "ZIP を確認してください。";exit 1; }
 unzip -q "$archive"
-test "$(cat secure/version)" = 6
+test "$(cat secure/version)" = 7
 echo '1/4　画面の組み立て'
 npm ci --ignore-scripts --no-audit --no-fund
-node_modules/.bin/esbuild public/static/app.js --define:YOTELIQ_SYNC_URL="\"$sync_url\"" --define:YOTELIQ_VAPID="\"$vapid\"" --bundle --minify --format=esm --target=es2022 --outfile=dist/static/app.js
+node_modules/.bin/esbuild public/static/app.js --define:YOTELIQ_SYNC_URL="\"$sync_url\"" --define:YOTELIQ_VAPID="\"$vapid\"" --define:YOTELIQ_GOOGLE_ID="\"$google_id\"" --bundle --minify --format=esm --target=es2022 --outfile=dist/static/app.js
 echo '2/4　画面のテストと仮想データベースでの権限テスト'
 node --test public/tests/ui.test.mjs check/*.test.mjs
 firebase emulators:exec --project demo-yoteliq --only firestore "node check/rest.mjs && node check/bridge.mjs && node check/test.mjs && node check/team.mjs"
@@ -63,5 +66,6 @@ echo '4/4　ログイン画面を含む Web アプリを公開'
 fb deploy --only hosting
 printf '%s\n' "$sync_url" > "$urlfile"
 if [[ -n "$vapid" ]];then printf '%s' "$vapid" > "$HOME/.yoteliq-vapid";fi
+if [[ -n "$google_id" ]];then printf '%s' "$google_id" > "$HOME/.yoteliq-google-id";fi
 echo 'Hosting URL を開いてください。'
 

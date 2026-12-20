@@ -4,6 +4,7 @@ import {icon,brand,esc,btn,ib,days,pad,japanNow,iso,dateOf,add,dow,first,shift,g
   dates,overlaps,timeText,fmt,stamp,roles,types,stateText,pollTypes,options,empty,input,save,box,badge,profile} from './ui.js'
 
 import {standard,working,findSlots} from './plan.js'
+const canGoogle=typeof YOTELIQ_GOOGLE_ID==='string'&&YOTELIQ_GOOGLE_ID
 const $=selector=>document.querySelector(selector)
 const root=$('#app'), sheet=$('#sheet')
 const roller=$('#roller'), review=$('#review')
@@ -122,6 +123,7 @@ function auth(register) {
         <div class="error" role="alert"></div>
         ${save(register?'アカウントを作成':'ログイン')}
       </form>
+      ${!register&&canGoogle?btn('googleLogin','Google でログイン','outline'):''}
       <div class="gate-link">${register?'登録済みの方は':'初めての方は'}${btn(register?'login':'register',register?'ログイン':'アカウントを作成','link')}</div><div class="gate-link">${register?'':btn('resetPassword','パスワードを忘れた方','link')}</div>
     </div>
     <small class="gate-foot">${icon('lock',14)} 社内専用　日本標準時（JST）</small>
@@ -306,7 +308,7 @@ function teamView(){
     ${own?btn('orgSettings','組織設定','outline'):btn('leave','組織を退出','ghost')}</div>
     <div class="roster">${S.members.map(m=>`<div class="person">${profile(m,m.position+'　'+m.id)}${badge(roles[m.role])}
       ${m.id!==S.me.id&&m.manageable?btn('member','管理','outline small',m.id):''}</div>`).join('')}</div>
-    ${manager()?pendingList():''}
+    ${manager()?btn('admin','組織の管理・履歴','outline')+pendingList():''}
     `
 }
 function pendingList(){
@@ -428,7 +430,7 @@ function pollDetail(id){
     <div class="actions">${p.canClose&&!p.closed?btn('closePoll','締め切る','ghost red',id):''}
       ${!p.closed?save(p.mine.length?'回答を変更':'投票する'):''}</div>`,'vote')
 }
-const noticeNames={company:'組織予定の登録・変更',poll:'新しい投票',job:'依頼・回答・取り消し',invite:'組織への招待'}
+const noticeNames={role:'権限・組織設定の変更',company:'組織予定の登録・変更',poll:'新しい投票',job:'依頼・回答・取り消し',invite:'組織への招待'}
 async function inbox() {
   const notes=await api('notices',{org})
   const pending=S.jobs.filter(j=>j.assignee===S.me.id&&j.state==='pending')
@@ -481,6 +483,7 @@ function account(){
     <div class="actions">${btn('password','パスワード変更','ghost')}${save('保存')}</div></form>
 
     <hr>${btn('syncSettings',icon('cal')+'Google カレンダー '+badge(S.sync?.conflicts.length?S.sync.conflicts.length+' 件の競合':S.sync?.enabled?'連携中':'連携する')+icon('right'),'sync-option')}
+    ${canGoogle?'<hr><p>Google ログインの変更にはパスワードでログインしてください。カレンダー同期の設定は別です。</p><div class="planning">'+btn('googleLink','Google ログインを有効化','outline')+btn('googleUnlink','解除','ghost')+'</div>':''}
     <hr>${btn('pushSettings',icon('bell')+'通知・ホーム画面','outline')}<hr>${btn('logout',icon('exit')+'ログアウト','ghost red')}`)
 }
 function join(link=''){
@@ -662,6 +665,11 @@ async function action(a,v,el){
       $('#sheet-title').textContent='新しい予定を作成'
       $('#event .actions').innerHTML=btn('close','キャンセル','ghost')+save('作成する')
       return
+    case 'googleLogin':await api('google/login');await load();return readFragment()
+    case 'googleLink':await api('google/link');hide();return toast('Google ログインを有効にしました。')
+    case 'googleUnlink':return confirmAction('Google ログインを解除','メールとパスワードでのログインは引き続き利用できます。','doGoogleUnlink','','解除')
+    case 'doGoogleUnlink':await api('google/unlink');hide();return toast('Google ログインを解除しました。')
+    case 'admin':return adminPanel()
     case 'login':case 'register':return auth(a==='register')
     case 'reveal':{
       const inp=el.closest('form').elements[v]
@@ -932,4 +940,15 @@ async function takeSlot(index){
  const f=$('#event').elements
  f.start.value=s.start.slice(11);f.end.value=s.end.slice(11);f.last.value=s.end.slice(0,10)
  if(!job&&s.free.length!==S.members.length)f.busy.checked=false
+}
+
+async function adminPanel(){
+ const {health,unknown,history}=await api('admin',{org})
+ const name=id=>esc(member(id)?.name||'元メンバー・招待先')
+ modal('組織の管理',`<div class="planning">${btn('invite','招待する','primary')}${S.permissions.owner?btn('orgSettings','組織設定','outline'):''}</div>
+ <h3>空き状況　${S.members.length}人中 ${unknown.length}人が未確認</h3>
+ <small>同期した時刻は時間帯データの最終反映です。エラーの詳細は本人だけが確認できます。</small>
+ ${S.members.map(m=>`<div class="person">${profile(m,roles[m.role])}<small>${unknown.includes(m.id)?'要確認':health[m.id]?'同期 '+fmt(new Date(health[m.id]+32400000).toISOString().slice(0,16)):'手入力'}</small>${m.id!==S.me.id&&m.manageable?btn('member','管理','outline small',m.id):''}</div>`).join('')}
+ <h3>操作履歴</h3><small>新版で記録した組織の主な操作を最新60件まで表示。連続作成は先頭の1件を記録します。</small>
+ ${history.map(h=>`<div class="plan-card"><small>${fmt(h.time)}　${name(h.actor)}</small>${esc(noticeNames[h.kind])}${h.target?' → '+name(h.target):''}</div>`).join('')||'<p>まだ履歴がありません。</p>'}`)
 }

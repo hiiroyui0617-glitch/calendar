@@ -60,3 +60,4 @@ notify/
 .yoteliq-vapid
 switch.sh
 versions.tsv
+.yoteliq-google-id
