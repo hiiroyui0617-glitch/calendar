@@ -45,3 +45,11 @@ firestore.rules
 *.rules
 *.zip
 *serviceAccount*.json
+
+# Admin-only artifacts for the calendar bridge
+gas/
+check/
+ADMIN.md
+SETUP.html
+*.gs
+.yoteliq-sync-url

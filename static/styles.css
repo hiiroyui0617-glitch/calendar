@@ -318,3 +318,7 @@ hr{width:100%;border:none;border-top:1px solid var(--line)}
 .idbox b,.byline small{overflow-wrap:anywhere;min-width:0}.gate-link+.gate-link{margin-top:4px}.gate-form input,.gate-form button{font-size:16px}.gate-form .error{line-height:1.6}
 
 .private-block{display:flex;align-items:center;cursor:default;white-space:nowrap;overflow:hidden;min-width:0;pointer-events:auto}
+.sync-link,.sync-option,.sync-warning,.sync-conflict{display:flex;align-items:center;gap:10px;min-height:44px;padding:10px 12px;max-width:100%;overflow-wrap:anywhere;border-radius:10px;font-weight:600}
+.sync-link,.sync-option{background:#edf7f5;color:#075c58;text-decoration:none}
+.sync-option{width:100%}.sync-option svg:last-child{margin-left:auto}
+.sync-warning{color:#7d4605;background:#fff4d6;margin:0 0 12px}.sync-conflict{margin-top:12px;white-space:normal}

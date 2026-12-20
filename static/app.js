@@ -25,7 +25,7 @@ const orgName=id=>S.orgs.find(o=>o.id===id)?.name || ''
 const manager=()=>S.permissions?.manager
 const noticeCount=()=>S.reminders.length+S.invites.filter(v=>!v.pending).length+S.jobs.filter(j=>j.state==='pending'&&j.assignee===S.me.id).length+(S.pending||[]).filter(i=>i.request).length
 const getEvent=id=>[...S.events,...S.jobs].find(e=>e.id===id)
-const searchMatch=e=>(!category||e.kind===category) && (!query||[e.title,e.location,e.description,member(e.assignee||e.uid)?.name].join(' ').toLowerCase().includes(query.toLowerCase()))
+const searchMatch=e=>(!category||e.kind===category||(category==='google'&&e.google)) && (!query||[e.title,e.location,e.description,member(e.assignee||e.uid)?.name].join(' ').toLowerCase().includes(query.toLowerCase()))
 const onDay=(d,all=false)=>S.events.filter(e=>overlaps(e,d+'T00:00',add(d,1)+'T00:00') &&
    (all||searchMatch(e)))
 const titleOf=e=>esc(e.title)
@@ -158,7 +158,7 @@ function render(auto=false){
       <nav class="tabs">${top}</nav><div class="tools">
       ${ib('reload','refresh','最新の情報に更新') }${ib('inbox','bell','通知','',n?'notify':'')}
       ${btn('account',esc(Array.from(S.me.name)[0]),'avatar mobile','','アカウント設定')}</div></div>
-    <div class="scroll">${content()}</div>
+    <div class="scroll">${!org&&S.sync?.enabled&&(S.sync.issue||Date.now()-S.sync.checked>25*60000)?btn('syncSettings',icon('refresh')+esc(S.sync.issue||'Google 同期を確認してください'),'sync-warning'):''}${content()}</div>
     ${tab==='calendar'?btn('new',icon('plus',25),'fab mobile','','予定を作成'):''}
   </main></div>`
   if(auto)$('.scroll').scrollTop=oldScroll
@@ -180,7 +180,7 @@ function calendarView(){
     <div class="hint">${icon('memo',15)} ${org?'組織の予定と確定した仕事だけを表示します。日付から空き時間を確認できます。':'日付を選ぶと、予定の追加や自分用のメモができます。'}</div>`
 }
 function chip(e,d) {
-  const label=titleOf(e)
+  const label=(e.google?'G · ':'')+titleOf(e)
   const time=e.allday?'':e.start.slice(0,10)===d?e.start.slice(11):'継続'
   const who=org&&e.kind!=='company'?esc(member(e.assignee||e.uid)?.name)+'　':''
   return btn('detail',`<span>${time?'<time>'+time+'</time>':''}${who}${label}</span>`,
@@ -233,7 +233,7 @@ function timeline(){
       <label>空き状況<select name="filter">${options({all:'全員',free:'予定なし',busy:'予定あり',unknown:'未確認'},filter)}</select></label>
       ${input('メンバー','who','search',personQuery,'placeholder="名前・役職で検索" maxlength="40"',false)}
       ${btn('clearTime','リセット','link')}</div><div id="lanes" aria-live="polite"></div>
-      <div class="hint">${icon('lock',14)} 個人予定は灰色の「予定あり」として時間だけを表示します。未確認のメンバーは空き時間に含めません。</div>`
+      <div class="hint">${icon('lock',14)} 個人予定と Google 予定は「予定あり」の時間だけを表示します。未確認のメンバーは空き時間に含めません。</div>`
 }
 function lanes() {
   if(!start||!end||end<=start)return empty('clock','開始時刻より後の終了時刻を選んでください。')
@@ -330,7 +330,7 @@ function details(id){
   const answer=e.canRespond
   const cancel=e.canCancel
   const date=e.allday?pretty(e.start,true)+(add(e.end,-1)!==e.start.slice(0,10)?' 〜 '+pretty(add(e.end,-1),true):'')+'　終日':fmt(e.start)+' 〜 '+fmt(e.end)
-  modal('予定の詳細',`<div class="line">${badge(types[e.kind],e.color)}${task?badge(stateText[e.state]):''}${esc(orgName(e.org))}</div>
+  modal('予定の詳細',`<div class="line">${badge(e.google?'Google':types[e.kind],e.color)}${task?badge(stateText[e.state]):''}${esc(orgName(e.org))}</div>
     <h2>${esc(e.title)}</h2>
     <p class="info">${icon('clock')}${date}</p>
     ${person?`<p class="info">${icon('user')}${task?'担当　':'登録　'}${esc(person.name)}</p>`:''}
@@ -338,6 +338,7 @@ function details(id){
     <p class="pre">${esc(e.description)}</p>
     ${e.kind==='personal'?'<small>詳細は自分だけに表示されます。「予定あり」の時間帯だけ組織に反映されます。</small>':''}
     
+    ${e.google&&!e.editable?'<p>同期の停止中、競合中、または読み取り専用の予定です。</p>':''}
     ${!e.busy?'<small>空き時間に含める予定です。</small>':''}
     ${answer?'<p class="sub">承諾すると組織に担当者と内容が共有され、予定に追加されます。</p>':''}
     <div class="actions">${cancel?btn('cancelJob','依頼を取り消す','ghost red',id):''}
@@ -363,7 +364,7 @@ function editEvent(d,old,assignee=''){
     ${input('場所（任意）','location','text',old?.location,'maxlength="160" placeholder="会議室・訪問先など"',false)}
     <label>詳細（任意）<textarea name="description" rows="2" maxlength="2000">${esc(old?.description)}</textarea></label>
     <fieldset class="color-list"><legend>色</legend>${Object.entries(colors).map(([c,name])=>`<label class="swatch ${c}" title="${name}"><input type="radio" value="${c}" name="color" aria-label="${name}" ${(old?.color||(assignee?'orange':org?'teal':'blue'))===c?'checked':''}>${icon('check',16)}</label>`).join('')}</fieldset>
-    <div id="personal-options"><small>組織には表示しません。「予定あり」にすると、仕事の承諾時に重複を確認します。</small></div>
+    <div id="personal-options"><small>組織には「予定あり」の時間帯だけ共有します。${old?.google||(!old&&S.sync?.enabled&&S.sync.target)?' この予定は Google にも反映されます。':''}</small></div>
     <div id="org-options"><small>${assignee?'承諾後、組織内に内容と担当者を表示します。':'この組織のメンバー全員に詳細が表示されます。'}</small></div>
     ${assignee?'':box('busy','<span id="busy-label"></span>',old?!!old.busy:true)}
     <div class="actions">${btn('close','キャンセル','ghost')}${save(assignee?'依頼を送る':old?'変更を保存':'作成する')}</div>`,'event')
@@ -434,12 +435,41 @@ function inbox() {
     <h3>未回答の依頼</h3>${pending.map(j=>row(j,j.start.slice(0,10))).join('')||'<p class="sub">未回答の依頼はありません。</p>'}
     ${requests.length?btn('tab','参加申請を確認（'+requests.length+'件）','outline','team'):''}`)
 }
+const syncURL=typeof YOTELIQ_SYNC_URL==='string'?YOTELIQ_SYNC_URL:''
+function syncLink(label){
+ return syncURL?`<a class="sync-link" href="${esc(syncURL)}" target="_blank" rel="noopener noreferrer">${icon('link',16)}${esc(label)}</a>`:'<p>管理者による接続先の設定が必要です。</p>'
+}
+function googleSettings(){
+ const x=S.sync,enabled=x?.enabled
+ const state=enabled?(x.issue||(!x.checked||Date.now()-x.checked>25*60000?'同期を確認してください':'連携中')):x?'停止中':'未接続'
+ const target=x?.selected.find(c=>c.id===x.target)
+ modal('Google カレンダー',`<div class="line">${badge(state,enabled&&!x.issue?'green':'')}${x?.checked>0?'最終反映 '+stamp(x.checked/1000):''}</div>
+ <p>過去30日から1年先まで。Google の予定と、同期開始後に作った個人予定を同期します。組織の予定・仕事・個人メモは送信しません。</p>
+ ${enabled?`<p>同期先　${esc(x.selected.map(c=>c.name).join('、')||'選択待ち')}<br>新規予定の書き込み先　${esc(target?.name||'未選択')}<br>未反映　${x.pending}件</p>
+ ${syncLink('カレンダー選択・今すぐ同期')}
+ <p class="sub">別のタブで同期した後、この画面の「更新」を押してください。</p>
+ ${x.conflicts.map(c=>btn('syncConflict',icon('edit')+esc(c.local.title||'削除した予定')+' の競合を確認','outline sync-conflict',c.id)).join('')}
+ <div class="actions">${btn('stopSync','連携解除','ghost red')}${btn('syncRefresh','更新','outline')}</div>`:
+ `<p class="sub">同じ会社メールで接続します。確認番号は本人の画面でだけ使用してください。</p>
+ ${syncURL?btn('syncPair','接続コードを発行','primary'):syncLink('接続')}`}`)
+}
+function showSyncConflict(id){
+ const c=S.sync.conflicts.find(c=>c.id===id)
+ if(!c)return toast('更新後にご確認ください。')
+ const show=(x,k)=>x.deleted?'削除':k==='deletion'?esc([x.title,x.start,x.end,x.location,x.description].join(' ／ ')):displayChange(x,k)
+ modal('変更内容を選択',`<p>選んだ内容を次回の同期で反映します。削除を選ぶと両方から消えます。</p>
+ <input type="hidden" name="id" value="${esc(id)}"><input type="hidden" name="rev" value="${c.rev}">
+ ${c.conflicts.map(k=>`<fieldset><legend>${esc(groupLabels[k]||'予定全体')}</legend>
+ ${[['google','Google',c.remote],['yoteliq','Yoteliq',c.local]].filter(([value])=>!c.googleOnly||value==='google').map(([value,label,x])=>`<label class="version"><input required type="radio" name="${esc(k)}" value="${value}"><span><b>${label}</b><span class="pre">${show(x,k)}</span></span></label>`).join('')}</fieldset>`).join('')}
+ <div class="actions">${save('選択を確定')}</div>`,'syncResolve')
+}
 function account(){
 
   modal('アカウント設定',`<div class="idbox">個人ID <b>${S.me.id}</b>${ib('copy','copy','個人IDをコピー',S.me.id)}</div>
     <form id="profile">${input('名前','name','text',S.me.name,'maxlength="40"')}${input('役職','position','text',S.me.position,'maxlength="40"')}
     <div class="actions">${btn('password','パスワード変更','ghost')}${save('保存')}</div></form>
 
+    <hr>${btn('syncSettings',icon('cal')+'Google カレンダー '+badge(S.sync?.conflicts.length?S.sync.conflicts.length+' 件の競合':S.sync?.enabled?'連携中':'連携する')+icon('right'),'sync-option')}
     <hr>${btn('logout',icon('exit')+'ログアウト','ghost red')}`)
 }
 function join(link=''){
@@ -543,6 +573,8 @@ async function submit(form){
   const data=new FormData(form)
   const p=Object.fromEntries(data)
   switch(form.getAttribute('id')){
+    case 'syncEnable':await change('sync/enable',p);return googleSettings()
+    case 'syncResolve':return change('sync/resolve',{id:p.id,rev:Number(p.rev),choices:p},'次回の同期で反映します。')
     case 'resolve':return chooseChanges(data)
     case 'resetPassword':
       await api('reset',p);hide();return toast('登録済みのアドレスに再設定の案内を送信します。')
@@ -622,6 +654,21 @@ async function action(a,v,el){
       return
     }
     case 'account':return account()
+    case 'syncSettings':return googleSettings()
+    case 'syncRefresh':await load();return googleSettings()
+    case 'syncPair':{
+     const {code}=await api('sync/pair')
+     return modal('会社アカウントを接続',`<p>1. 接続コードをコピーしてください。有効時間は9分です。</p>
+     <input aria-label="接続コード" readonly value="${esc(code)}">${btn('syncCopy','コピー','outline',code)}
+     <p>2. 次のリンクを開き、コードを貼り付けて確認番号を発行してください。</p>${syncLink('会社の Google で接続')}
+     <p>3. この画面で承認後、Google 側のタブでカレンダーを選び、同期を開始します。</p>
+     <input type="hidden" name="code" value="${esc(code)}">${input('確認番号','pin','text','','maxlength="10" autocomplete="off"')}
+     <div class="actions">${save('接続を承認')}</div>`,'syncEnable')
+    }
+    case 'syncCopy':try{await navigator.clipboard.writeText(v);el.textContent='コピー済み'}catch{sheet.querySelector('input[readonly]').select()}return
+    case 'syncConflict':return showSyncConflict(v)
+    case 'stopSync':return confirmAction('Google 連携を解除しますか？','同期権限を取り消します。取り込んだ予定は閲覧用に残ります。Google 側の予定は削除されません。','doStopSync','','解除する',true)
+    case 'doStopSync':return change('sync/stop',{},'連携を解除しました。')
     case 'password':
       return modal('パスワード変更',passwordInput('現在のパスワード','old',false)+passwordInput('新しいパスワード')+
        '<small>8〜12文字推奨（最大128文字）。</small>'+passwordInput('新しいパスワード（確認）','confirm')+save('変更する'),'password')
@@ -643,7 +690,7 @@ async function action(a,v,el){
     case 'clearNote':return confirmAction('メモを削除しますか？',pretty(v,true)+'の自分用メモを削除します。','deleteNote',v,'削除',true)
     case 'deleteNote':return saveMemo(v,'')
     case 'search':return modal('予定の絞り込み',input('キーワード','query','search',query,'placeholder="タイトル・場所・詳細など" autofocus',false)+
-      `<label>種類<select name="category">${options({'':'すべて',company:'組織の予定',assignment:'担当の仕事',...(!org?{personal:'個人予定'}:{})},category)}</select></label>
+      `<label>種類<select name="category">${options({'':'すべて',company:'組織の予定',assignment:'担当の仕事',...(!org?{personal:'個人予定',google:'Google カレンダー'}:{})},category)}</select></label>
       <small>表示中の期間を検索します。</small><div class="actions">${btn('reset','解除','ghost')}${save('絞り込む')}</div>`,'search')
     case 'reset':query=category='';hide();render();return
     case 'toTime':hide();setDay(v);tab='time';break
@@ -652,7 +699,7 @@ async function action(a,v,el){
     case 'new':return editEvent(v||day)
     case 'detail':return details(v)
     case 'edit':return editEvent(day,getEvent(v))
-    case 'remove':return confirmAction('予定を削除しますか？',esc(getEvent(v).title),'delete',v,'削除する',true)
+    case 'remove':return confirmAction('予定を削除しますか？',esc(getEvent(v).title)+(getEvent(v).google?' ／ Google 側からも削除します。':''),'delete',v,'削除する',true)
     case 'delete':{
       try{return await change('event/delete',{id:v,rev:getEvent(v).rev},'予定を削除しました。')}
       catch(e){
