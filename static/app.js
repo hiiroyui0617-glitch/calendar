@@ -76,6 +76,7 @@ async function load(auto=false) {
   if(current!==serial || auto&&(roller.open||sheet.open||locked||document.activeElement.matches('input,select,textarea')))return
   if(S&&data.me.id!==S.me.id){signout();return load()}
   S=data
+  if(openInbox&&!sheet.open){openInbox=false;history.replaceState(null,'','/');inbox().catch(()=>toast('通知を再確認してください。'))}
   const next=S.reminders.map(e=>e.id+e.start).join()
   if(next&&lastReminder!==next&&!sheet.open)toast('15分以内に始まる予定があります。通知を確認してください。')
   lastReminder=next
@@ -427,10 +428,17 @@ function pollDetail(id){
     <div class="actions">${p.canClose&&!p.closed?btn('closePoll','締め切る','ghost red',id):''}
       ${!p.closed?save(p.mine.length?'回答を変更':'投票する'):''}</div>`,'vote')
 }
-function inbox() {
+const noticeNames={company:'組織予定の登録・変更',poll:'新しい投票',job:'依頼・回答・取り消し',invite:'組織への招待'}
+async function inbox() {
+  const notes=await api('notices',{org})
   const pending=S.jobs.filter(j=>j.assignee===S.me.id&&j.state==='pending')
   const requests=(S.pending||[]).filter(r=>r.request)
-  modal('通知',`<h3>まもなく開始</h3>
+  modal('通知',`<div class="planning">${btn('pushSettings','通知の設定','outline')}</div>
+    ${S.sync?.issue?btn('syncSettings',esc(S.sync.issue),'outline'):''}
+    <h3>最近の更新</h3><small>自分宛てと、表示中の組織の共有情報</small>
+    ${notes.map(x=>`<p class="plan-card">${esc(noticeNames[x.kind])}　${esc(orgName(x.org))}<small>${fmt(x.time)}</small></p>`).join('')||'<p>新しい更新はありません。</p>'}
+    ${S.polls.filter(p=>!p.closed&&!p.mine.length).map(p=>btn('poll','未回答　'+esc(p.title)+' ／ '+fmt(p.deadline),'note',p.id)).join('')}
+    <h3>まもなく開始</h3>
     ${S.reminders.map(e=>btn('reminder',icon('clock')+fmt(e.start)+'　'+esc(e.title),'note',e.start.slice(0,10))).join('')||'<p class="sub">15分以内に始まる予定はありません。</p>'}
     <h3>組織への招待</h3>${S.invites.map(i=>`<article><b>${esc(i.name)}</b>
     ${i.pending?badge('承認待ち')+btn('withdraw','申請を取り下げる','ghost',i.id):`<small>参加すると組織内の予定を共有します。個人予定の詳細は掲載されませんが、予定ありの時間帯は共有します。</small>
@@ -473,7 +481,7 @@ function account(){
     <div class="actions">${btn('password','パスワード変更','ghost')}${save('保存')}</div></form>
 
     <hr>${btn('syncSettings',icon('cal')+'Google カレンダー '+badge(S.sync?.conflicts.length?S.sync.conflicts.length+' 件の競合':S.sync?.enabled?'連携中':'連携する')+icon('right'),'sync-option')}
-    <hr>${btn('logout',icon('exit')+'ログアウト','ghost red')}`)
+    <hr>${btn('pushSettings',icon('bell')+'通知・ホーム画面','outline')}<hr>${btn('logout',icon('exit')+'ログアウト','ghost red')}`)
 }
 function join(link=''){
   modal('招待リンクで参加',`<p class="sub">管理者の承認後に参加します。参加すると組織内の予定と個人予定の空き状況を共有します。送信元をご確認ください。</p>
@@ -687,6 +695,14 @@ async function action(a,v,el){
        '<small>8〜12文字推奨（最大128文字）。</small>'+passwordInput('新しいパスワード（確認）','confirm')+save('変更する'),'password')
     case 'resetPassword':return modal('パスワードを再設定',input('メールアドレス','email','email')+save('再設定メールを送る'),'resetPassword')
 
+    case 'pushSettings':return modal('通知・ホーム画面',`<p>仕事の依頼・回答、組織予定、投票開始、個人ID招待をお知らせします。内容は通知画面には表示されません。</p><p>通知先は最後に登録した1端末です。ログアウト後も届きます。共有端末では利用せず、端末を替える前に解除してください。</p><div class="planning">${btn('enablePush','この端末で許可','primary')}${btn('disablePush','通知を解除','outline')}</div><h3>ホーム画面に追加</h3><p>iPhoneはSafariの共有メニューから「ホーム画面に追加」し、追加したアイコンで開いてください。PCやAndroidではブラウザーの「インストール」を選びます。</p>${installPrompt?btn('install','インストール','outline'):''}`)
+    case 'install':if(installPrompt){await installPrompt.prompt();installPrompt=null}return
+    case 'enablePush':
+      if(!('Notification'in window)||!navigator.serviceWorker)throw Error('通知対応の環境で開いてください。')
+      if(typeof YOTELIQ_VAPID==='undefined'||!YOTELIQ_VAPID)throw Error('管理者によるプッシュ通知の設定が必要です。')
+      if(await Notification.requestPermission()!=='granted')throw Error('ブラウザーで通知を許可してください。')
+      await api('push/on');hide();return toast('通知を登録しました。')
+    case 'disablePush':await api('push/off');hide();return toast('通知を解除しました。')
     case 'inbox':return inbox()
     case 'reminder':hide();switchSpace('');setDay(v);await load();showDay(v);return
     case 'pickDay':return modal('日付に移動',input('日付','date','date',day,'min="1901-01-01" max="2199-12-31"')+save('移動する'),'pickDay')
@@ -856,6 +872,15 @@ async function boot(){
    if(!r.enrolled)return enroll()
    await load();if(S)readFragment()
  }catch(e){auth(false);if(e.status!==401)error(e.message)}
+}
+let installPrompt,openInbox=new URLSearchParams(location.search).has('inbox')
+window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();installPrompt=e})
+if('serviceWorker'in navigator){
+ navigator.serviceWorker.register('/sw.js').catch(()=>{})
+ navigator.serviceWorker.addEventListener('message',e=>{
+  if(e.data==='yq-open')openInbox=true
+  if(S&&!locked&&!sheet.open&&!roller.open&&!document.activeElement.matches('input,textarea,select'))load(true).catch(()=>{})
+ })
 }
 boot()
 
