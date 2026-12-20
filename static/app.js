@@ -3,6 +3,7 @@ import {eventGroups,mergeEdit,openWheels} from './edit.js'
 import {icon,brand,esc,btn,ib,days,pad,japanNow,iso,dateOf,add,dow,first,shift,gridStart,pretty,
   dates,overlaps,timeText,fmt,stamp,roles,types,stateText,pollTypes,options,empty,input,save,box,badge,profile} from './ui.js'
 
+import {standard,working,findSlots} from './plan.js'
 const $=selector=>document.querySelector(selector)
 const root=$('#app'), sheet=$('#sheet')
 const roller=$('#roller'), review=$('#review')
@@ -17,6 +18,7 @@ else joinToken=sessionStorage.getItem('yqJoin')
 if(fragment) history.replaceState(null,'','/')
 let S, org='', tab='calendar', view='month', day=today(), mini=day, query='', category='', filter='all'
 let start='09:00', end='10:00', personQuery='', serial=0, locked=false
+let planData,proposal
 let slotCache,slotRequest=0
 let lastReminder='', toastTimer, eventDraft, lastAction=Date.now()
 const active=()=>S.orgs.find(o=>o.id===org)
@@ -53,7 +55,7 @@ async function api(path,body){
 }
 
 function signout() {
-  slotRequest++;slotCache=null;serial++; S=null;org='';tab='calendar';view='month';day=mini=today()
+  planData=proposal=null;slotRequest++;slotCache=null;serial++; S=null;org='';tab='calendar';view='month';day=mini=today()
   query=category=personQuery='';filter='all';start='09:00';end='10:00';eventDraft=null
   hide();auth(false)
 }
@@ -228,9 +230,10 @@ function affected(e,id){
 }
 function timeline(){
   return `<div class="toolbar">${dateHeading(true)}${btn('day','この日の予定','outline',day)}</div>
+    <div class="planning">${btn('findTime',icon('cal')+'日程調整','primary')}${btn('hours','勤務時間','outline')}${manager()?btn('findPerson','担当者を探す','outline'):''}</div>
     <div class="filters">
       <div class="range">${input('開始','start','time',start)}<span>–</span>${input('終了','end','time',end)}</div>
-      <label>空き状況<select name="filter">${options({all:'全員',free:'予定なし',busy:'予定あり',unknown:'未確認'},filter)}</select></label>
+      <label>空き状況<select name="filter">${options({all:'全員',free:'予定なし',busy:'予定あり',unknown:'未確認',off:'勤務外'},filter)}</select></label>
       ${input('メンバー','who','search',personQuery,'placeholder="名前・役職で検索" maxlength="40"',false)}
       ${btn('clearTime','リセット','link')}</div><div id="lanes" aria-live="polite"></div>
       <div class="hint">${icon('lock',14)} 個人予定と Google 予定は「予定あり」の時間だけを表示します。未確認のメンバーは空き時間に含めません。</div>`
@@ -245,7 +248,7 @@ function lanes() {
     const privateItems=(slotCache.blocks[m.id]||[]).map(e=>({...e,title:'予定あり',color:'slate'}))
     const items=[...events.filter(e=>affected(e,m.id)),...privateItems].sort((a,b)=>a.start.localeCompare(b.start))
     const busy=items.some(e=>overlaps(e,a,day+'T'+end))
-    const status=busy?'busy':slotCache.unknown.has(m.id)||!Object.hasOwn(slotCache.blocks,m.id)?'unknown':'free'
+    const status=busy?'busy':slotCache.unknown.has(m.id)||!Object.hasOwn(slotCache.blocks,m.id)?'unknown':working(slotCache.shifts[m.id],a,day+'T'+end)?'free':'off'
     return {m,items,status}
   })
   const filtered=rows.filter(r=>filter==='all'||r.status===filter)
@@ -262,12 +265,12 @@ function lanes() {
       if(!e.id)return `<div class="block slate private-block" style="${style}" title="${esc(timeText(e,day))} 予定あり">予定あり</div>`
       return `<button type="button" data-act="detail" data-v="${esc(e.id)}" class="block ${e.color||'slate'}" style="${style}" title="${esc(timeText(e,day))} ${titleOf(e)}">${titleOf(e)}</button>`
     }).join('')
-    return `<div class="lane"><div class="lane-label">${profile(m)}${status==='free'&&manager()?btn('assign','依頼','small outline',m.id):badge({free:'空き',busy:'予定あり',unknown:'未確認'}[status],status==='free'?'green':'')}</div>
+    return `<div class="lane"><div class="lane-label">${profile(m)}${status==='free'&&manager()?btn('assign','依頼','small outline',m.id):badge({free:'空き',busy:'予定あり',unknown:'未確認',off:'勤務外'}[status],status==='free'?'green':'')}</div>
       <div class="track" style="min-height:${Math.max(60,layers.length*32+20)}px">
         <div class="window" style="left:${percent(minute(start))}%;width:${percent(minute(end)-minute(start))}%"></div>${blocks}
       </div></div>`
   }).join('')
-  return `<div class="summary">${start} – ${end} に予定がない人 <b>${rows.filter(r=>r.status==='free').length}人</b> ／ ${rows.length}人　／ 未確認 ${rows.filter(r=>r.status==='unknown').length}人<span>${filtered.length}人を表示</span></div>
+  return `<div class="summary">${start} – ${end} に勤務中で空き <b>${rows.filter(r=>r.status==='free').length}人</b> ／ ${rows.length}人　／ 未確認 ${rows.filter(r=>r.status==='unknown').length}人<span>${filtered.length}人を表示</span></div>
     <div class="lane-wrap"><div class="lane"><div class="lane-label">メンバー</div><div class="scale">${Array.from({length:24},(_,i)=>'<span>'+pad(i)+':00</span>').join('')}</div></div>${bars}</div>
     ${!bars?empty('users','条件に合うメンバーがいません'):''}`
 }
@@ -573,6 +576,12 @@ async function submit(form){
   const data=new FormData(form)
   const p=Object.fromEntries(data)
   switch(form.getAttribute('id')){
+    case 'hours':{
+      const off=p.off.trim().split(/[、,\s]+/).filter(Boolean)
+      if(!data.getAll('weekday').length||p.from>=p.until||off.some(d=>!/^\d{4}-\d{2}-\d{2}$/.test(d)||!Number.isFinite(+dateOf(d))||add(d,0)!==d))throw Error('勤務曜日、時間、休業日を確認してください。')
+      return change('shift',{org,rev:+p.rev,from:p.from,until:p.until,days:data.getAll('weekday').join(''),off:[...new Set(off)].join(',')},'勤務時間を保存しました。')
+    }
+    case 'searchPlan':return searchPlan(p,data)
     case 'syncEnable':await change('sync/enable',p);return googleSettings()
     case 'syncResolve':return change('sync/resolve',{id:p.id,rev:Number(p.rev),choices:p},'次回の同期で反映します。')
     case 'resolve':return chooseChanges(data)
@@ -633,6 +642,10 @@ async function submit(form){
 }
 async function action(a,v,el){
   switch(a){
+    case 'hours':return hours()
+    case 'findTime':case 'findPerson':return planEditor(a==='findPerson')
+    case 'takeSlot':return takeSlot(+v)
+    case 'slotPoll':pollEditor();$('#choices').innerHTML='';proposal.slots.slice(0,5).forEach(x=>newOption(x.start));return
     case 'backToEdit':review.close();return
     case 'wheels':return openWheels(el.closest('.chrono').querySelector('input'),roller)
     case 'asNew':
@@ -808,7 +821,7 @@ async function requestSlots(left){
   try{
     const r=await api('availability?'+new URLSearchParams({org,start:day+'T'+start,end:day+'T'+end}))
     if(!valid())return
-    slotCache={key,blocks:r.blocks,unknown:new Set(r.unknown)}
+    slotCache={key,shifts:r.shifts,blocks:r.blocks,unknown:new Set(r.unknown)}
     drawLanes(left)
   }catch(e){
     if(valid())$('#lanes').innerHTML=`<p class="error">${esc(e.message)} ${btn('reload','再試行','link')}</p>`
@@ -846,3 +859,52 @@ async function boot(){
 }
 boot()
 
+
+async function hours(){
+ const x=(await api('plan',{org})).shifts[S.me.id]||standard
+ modal('勤務時間',`<p>この組織の空き時間検索に使用します。勤務曜日と休業日はメンバーにも反映されます。</p>
+ <input type="hidden" name="rev" value="${x.rev}"><div class="plan-days">${days.map((d,i)=>box('weekday',d,x.days.includes(String(i)),i)).join('')}</div>
+ <div class="date-pair">${input('始業','from','time',x.from)}${input('終業','until','time',x.until)}</div>
+ ${input('休業日（任意・カンマ区切り）','off','text',x.off,'placeholder="2027-01-01,2027-01-04" maxlength="1200"',false)}
+ <div class="actions">${save('保存する')}</div>`,'hours')
+}
+function planEditor(job){
+ const from=day<today()?today():day
+ modal(job?'担当者を探す':'日程調整',`<input type="hidden" name="mode" value="${job?'job':'team'}">
+ <div class="date-pair">${input('開始日','from','date',from)}${input('終了日','to','date',add(from,6))}</div>
+ <div class="date-pair">${input('開始時刻','begin','time','09:00')}${input('終了時刻','finish','time','18:00')}</div>
+ ${input('必要時間（分）','duration','number',60,'min="5" max="720" step="5"')}
+ <fieldset><legend>${job?'担当候補':'参加者'}</legend><div class="plan-list">${S.members.map(m=>box('person',esc(m.name),true,m.id)).join('')}</div></fieldset>
+ ${job?'':box('all','全員が参加できる日時に絞る',true)}
+ <small>勤務設定がない人は月〜金の9〜18時と仮定します。未確認は除外します。検索期間は最大31日です。</small>
+ <div class="actions">${save('候補を検索')}</div>`,'searchPlan')
+}
+async function searchPlan(p,data){
+ const job=p.mode==='job'
+ const opts={...p,ids:data.getAll('person'),now:japanNow()}
+ planData=await api('plan',{org})
+ const slots=findSlots(planData,opts)
+ if(!slots.length)throw Error('該当する時間がありません。勤務時間や条件を見直してください。')
+ proposal={job,slots,opts}
+ showPlan()
+}
+function showPlan(){
+ const {slots,opts,job}=proposal
+ modal('日時の候補',`<p>${slots.length}件中、参加可能人数の多い順に最大20件を表示します。開始は15分刻み、同じ顔ぶれの重なる枠はまとめています。</p>
+ <div class="planning">${btn(job?'findPerson':'findTime','条件を変更','outline')}${!job&&slots.length>1?btn('slotPoll','上位候補で組織投票','primary'):''}</div>
+ ${slots.slice(0,20).map((s,i)=>`<article class="plan-card"><strong>${pretty(s.start)}　${s.start.slice(11)} – ${s.end.slice(11)}</strong>
+ <small>${s.free.length} / ${opts.ids.length}人　${s.free.map(id=>esc(member(id)?.name)).join('、')}</small>
+ ${job?s.free.map(id=>btn('takeSlot','依頼する ／ '+esc(member(id)?.name),'outline',i*10000+s.free.indexOf(id))).join(''):btn('takeSlot','組織予定の下書き','outline',i)}</article>`).join('')}
+ ${job?'':'<small>参加者の選択は検索用です。組織予定と投票は組織全体に公開されます。</small>'}`)
+}
+async function takeSlot(index){
+ const {job,slots,opts}=proposal,s=slots[job?Math.floor(index/10000):index]
+ const id=job?s.free[index%10000]:''
+ const latest=await api('plan',{org})
+ const check=findSlots(latest,{...opts,ids:id?[id]:s.free,from:s.start.slice(0,10),to:s.start.slice(0,10),begin:s.start.slice(11),finish:s.end.slice(11),all:true,now:japanNow()})
+ if(!check.length)throw Error('空き状況が変わりました。もう一度検索してください。')
+ editEvent(s.start.slice(0,10),null,id)
+ const f=$('#event').elements
+ f.start.value=s.start.slice(11);f.end.value=s.end.slice(11);f.last.value=s.end.slice(0,10)
+ if(!job&&s.free.length!==S.members.length)f.busy.checked=false
+}

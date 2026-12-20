@@ -53,3 +53,10 @@ ADMIN.md
 SETUP.html
 *.gs
 .yoteliq-sync-url
+
+*.zip
+*.gs
+notify/
+.yoteliq-vapid
+switch.sh
+versions.tsv

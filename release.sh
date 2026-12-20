@@ -5,7 +5,7 @@ umask 077
 cd "$(dirname "$0")"
 mode=${1:-check}
 case "$mode" in check|publish|update) ;; *) echo 'check / publish / update のいずれかを指定してください。'; exit 2;; esac
-archive="${YOTELIQ_ZIP:-$HOME/Yoteliq_Spark_Private_4.zip}"
+archive="${YOTELIQ_ZIP:-$HOME/Yoteliq_Spark_Private_5.zip}"
 if ! test -f "$archive"; then echo "管理者用ZIPをホームにアップロードしてください。 $archive" >&2; exit 1; fi
 for cmd in firebase node npm unzip java curl; do command -v "$cmd" >/dev/null || { echo "$cmd が必要です";exit 1; };done
 if [[ "$mode" != check ]];then
@@ -26,22 +26,22 @@ fi
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 mkdir -p "$work/public/static" "$work/dist/static"
-cp static/{app.js,ui.js,edit.js} "$work/public/static/"
+cp static/{app.js,ui.js,edit.js,plan.js} "$work/public/static/"
 cp static/{styles.css,mark.svg} "$work/dist/static/"
 cp static/index.html "$work/dist/"
 cp firebase.json "$work/"
 cp -R tests "$work/"
 mv "$work/tests" "$work/public/tests"
 cd "$work"
-echo "fae0e16c7aea3d5fb50bdd74043d178be48532494bd8e136a30ec1f04f0a5431  $archive" | sha256sum --check --status || { echo "ZIP を確認してください。";exit 1; }
+echo "b8ea58e23c03aef38b0ae5cb2db6e35839aba2b845a0ab7ff3e6516df74e9cf0  $archive" | sha256sum --check --status || { echo "ZIP を確認してください。";exit 1; }
 unzip -q "$archive"
-test "$(cat secure/version)" = 4
+test "$(cat secure/version)" = 5
 echo '1/4　画面の組み立て'
 npm ci --ignore-scripts --no-audit --no-fund
 node_modules/.bin/esbuild public/static/app.js --define:YOTELIQ_SYNC_URL="\"$sync_url\"" --bundle --minify --format=esm --target=es2022 --outfile=dist/static/app.js
 echo '2/4　画面のテストと仮想データベースでの権限テスト'
 node --test public/tests/ui.test.mjs check/*.test.mjs
-firebase emulators:exec --project demo-yoteliq --only firestore "node check/rest.mjs && node check/bridge.mjs && node check/test.mjs"
+firebase emulators:exec --project demo-yoteliq --only firestore "node check/rest.mjs && node check/bridge.mjs && node check/test.mjs && node check/team.mjs"
 if [[ "$mode" == check ]];then echo '検証成功。公開先の変更はありません。';exit 0;fi
 account=$(cat secure/account)
 [[ "$(gcloud config get-value account 2>/dev/null)" == "$account" ]] || { echo 'Google Cloud のアカウントが指定と異なります。'; exit 1; }

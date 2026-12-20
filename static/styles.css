@@ -322,3 +322,12 @@ hr{width:100%;border:none;border-top:1px solid var(--line)}
 .sync-link,.sync-option{background:#edf7f5;color:#075c58;text-decoration:none}
 .sync-option{width:100%}.sync-option svg:last-child{margin-left:auto}
 .sync-warning{color:#7d4605;background:#fff4d6;margin:0 0 12px}.sync-conflict{margin-top:12px;white-space:normal}
+
+/* Team scheduling */
+.planning{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0 0 18px}
+.plan-card{border:1px solid var(--line);border-radius:12px;padding:14px;display:grid;gap:6px;margin:10px 0;overflow-wrap:anywhere}
+.plan-card button{justify-self:start}
+.plan-card strong{font-size:16px}
+.plan-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(124px,1fr));max-height:210px;overflow:auto;gap:7px}
+.plan-list .choice{overflow-wrap:anywhere;min-width:0}
+.plan-days{display:flex;gap:10px;flex-wrap:wrap}
