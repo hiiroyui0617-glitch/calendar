@@ -331,3 +331,6 @@ hr{width:100%;border:none;border-top:1px solid var(--line)}
 .plan-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(124px,1fr));max-height:210px;overflow:auto;gap:7px}
 .plan-list .choice{overflow-wrap:anywhere;min-width:0}
 .plan-days{display:flex;gap:10px;flex-wrap:wrap}
+.plan-card progress{width:100%;height:12px;accent-color:#197d71}
+.plan-card button{white-space:normal;max-width:100%}
+@media(max-width:600px){.planning button{padding:9px 10px;font-size:13px}.plan-card strong{font-size:15px}.planning{gap:5px}}

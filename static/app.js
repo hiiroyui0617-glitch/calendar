@@ -3,7 +3,7 @@ import {eventGroups,mergeEdit,openWheels} from './edit.js'
 import {icon,brand,esc,btn,ib,days,pad,japanNow,iso,dateOf,add,dow,first,shift,gridStart,pretty,
   dates,overlaps,timeText,fmt,stamp,roles,types,stateText,pollTypes,options,empty,input,save,box,badge,profile} from './ui.js'
 
-import {standard,working,findSlots} from './plan.js'
+import {standard,working,findSlots,rank,workload,monday} from './plan.js'
 const canGoogle=typeof YOTELIQ_GOOGLE_ID==='string'&&YOTELIQ_GOOGLE_ID
 const $=selector=>document.querySelector(selector)
 const root=$('#app'), sheet=$('#sheet')
@@ -306,6 +306,7 @@ function teamView(){
   return head('メンバー',manager()?btn('invite',icon('plus')+'招待する','primary'):'')+
     `<div class="toolbar teamname"><h2>${esc(active().name)}　${S.members.length}人</h2>
     ${own?btn('orgSettings','組織設定','outline'):btn('leave','組織を退出','ghost')}</div>
+    <div class="planning">${btn('capacity','週間の業務量','outline')}${btn('skillEdit','自分のスキル','outline')}</div>
     <div class="roster">${S.members.map(m=>`<div class="person">${profile(m,m.position+'　'+m.id)}${badge(roles[m.role])}
       ${m.id!==S.me.id&&m.manageable?btn('member','管理','outline small',m.id):''}</div>`).join('')}</div>
     ${manager()?btn('admin','組織の管理・履歴','outline')+pendingList():''}
@@ -587,6 +588,7 @@ async function submit(form){
   const data=new FormData(form)
   const p=Object.fromEntries(data)
   switch(form.getAttribute('id')){
+    case 'skillEdit':return change('skill',{org,tags:p.tags,rev:+p.rev},'スキルを保存しました。')
     case 'hours':{
       const off=p.off.trim().split(/[、,\s]+/).filter(Boolean)
       if(!data.getAll('weekday').length||p.from>=p.until||off.some(d=>!/^\d{4}-\d{2}-\d{2}$/.test(d)||!Number.isFinite(+dateOf(d))||add(d,0)!==d))throw Error('勤務曜日、時間、休業日を確認してください。')
@@ -669,6 +671,11 @@ async function action(a,v,el){
     case 'googleLink':await api('google/link');hide();return toast('Google ログインを有効にしました。')
     case 'googleUnlink':return confirmAction('Google ログインを解除','メールとパスワードでのログインは引き続き利用できます。','doGoogleUnlink','','解除')
     case 'doGoogleUnlink':await api('google/unlink');hide();return toast('Google ログインを解除しました。')
+    case 'capacity':return capacityPanel(v||day)
+    case 'skillEdit':{
+      const x=(await api('capacity',{org})).skills[S.me.id]
+      return modal('自分のスキル',`<p>本人とこの組織の管理者・所有者が閲覧できます。スペースやカンマで区切ってください。</p><input type="hidden" name="rev" value="${x.rev}">${input('スキル','tags','text',x.tags,'maxlength="400" placeholder="例　CAD、配線、接客"',false)}<div class="actions">${save('保存')}</div>`,'skillEdit')
+    }
     case 'admin':return adminPanel()
     case 'login':case 'register':return auth(a==='register')
     case 'reveal':{
@@ -908,26 +915,33 @@ function planEditor(job){
  <div class="date-pair">${input('開始時刻','begin','time','09:00')}${input('終了時刻','finish','time','18:00')}</div>
  ${input('必要時間（分）','duration','number',60,'min="5" max="720" step="5"')}
  <fieldset><legend>${job?'担当候補':'参加者'}</legend><div class="plan-list">${S.members.map(m=>box('person',esc(m.name),true,m.id)).join('')}</div></fieldset>
- ${job?'':box('all','全員が参加できる日時に絞る',true)}
+ ${job?input('必須スキル（すべて一致）','requiredSkills','text','','placeholder="例　CAD 配線"',false):box('all','全員が参加できる日時に絞る',true)}
  <small>勤務設定がない人は月〜金の9〜18時と仮定します。未確認は除外します。検索期間は最大31日です。</small>
  <div class="actions">${save('候補を検索')}</div>`,'searchPlan')
 }
 async function searchPlan(p,data){
  const job=p.mode==='job'
  const opts={...p,ids:data.getAll('person'),now:japanNow()}
- planData=await api('plan',{org})
+ planData=await api(job?'capacity':'plan',{org})
+ if(job)opts.ids=rank(planData,opts.ids,p.requiredSkills,p.from).map(r=>r.id)
+ if(!opts.ids.length)throw Error('参加者を選択し、必須スキルの条件を確認してください。')
  const slots=findSlots(planData,opts)
  if(!slots.length)throw Error('該当する時間がありません。勤務時間や条件を見直してください。')
+ if(job)for(const s of slots){
+  s.ranked=rank(planData,s.free,p.requiredSkills,s.start)
+  s.free=s.ranked.map(r=>r.id)
+ }
  proposal={job,slots,opts}
  showPlan()
 }
 function showPlan(){
  const {slots,opts,job}=proposal
  modal('日時の候補',`<p>${slots.length}件中、参加可能人数の多い順に最大20件を表示します。開始は15分刻み、同じ顔ぶれの重なる枠はまとめています。</p>
+ ${job?'<small>必須スキルを満たし、回答待ちを含む週の依頼時間が勤務枠に占める割合の低い順です。</small>':''}
  <div class="planning">${btn(job?'findPerson':'findTime','条件を変更','outline')}${!job&&slots.length>1?btn('slotPoll','上位候補で組織投票','primary'):''}</div>
  ${slots.slice(0,20).map((s,i)=>`<article class="plan-card"><strong>${pretty(s.start)}　${s.start.slice(11)} – ${s.end.slice(11)}</strong>
  <small>${s.free.length} / ${opts.ids.length}人　${s.free.map(id=>esc(member(id)?.name)).join('、')}</small>
- ${job?s.free.map(id=>btn('takeSlot','依頼する ／ '+esc(member(id)?.name),'outline',i*10000+s.free.indexOf(id))).join(''):btn('takeSlot','組織予定の下書き','outline',i)}</article>`).join('')}
+ ${job?s.free.map((id,j)=>btn('takeSlot','依頼する ／ '+esc(member(id)?.name)+' ・ '+Math.round(s.ranked[j].ratio*100)+'%','outline',i*10000+s.free.indexOf(id))).join(''):btn('takeSlot','組織予定の下書き','outline',i)}</article>`).join('')}
  ${job?'':'<small>参加者の選択は検索用です。組織予定と投票は組織全体に公開されます。</small>'}`)
 }
 async function takeSlot(index){
@@ -951,4 +965,16 @@ async function adminPanel(){
  ${S.members.map(m=>`<div class="person">${profile(m,roles[m.role])}<small>${unknown.includes(m.id)?'要確認':health[m.id]?'同期 '+fmt(new Date(health[m.id]+32400000).toISOString().slice(0,16)):'手入力'}</small>${m.id!==S.me.id&&m.manageable?btn('member','管理','outline small',m.id):''}</div>`).join('')}
  <h3>操作履歴</h3><small>新版で記録した組織の主な操作を最新60件まで表示。連続作成は先頭の1件を記録します。</small>
  ${history.map(h=>`<div class="plan-card"><small>${fmt(h.time)}　${name(h.actor)}</small>${esc(noticeNames[h.kind])}${h.target?' → '+name(h.target):''}</div>`).join('')||'<p>まだ履歴がありません。</p>'}`)
+}
+
+async function capacityPanel(d){
+ const data=await api('capacity',{org})
+ const first=monday(d),last=add(first,6)
+ const h=n=>+(n/60).toFixed(1)
+ modal('週間の業務量',`<div class="planning">${btn('capacity','前週','outline',add(first,-7))}<b>${pretty(first,true)} 〜 ${pretty(last)}</b>${btn('capacity','翌週','outline',add(first,7))}</div>
+ <p>この組織で承諾済みの依頼時間 ／ 週の勤務枠です。重複は一度だけ計上します。個人予定と全体予定は集計に含めません。</p>
+ ${Object.keys(data.skills).map(id=>{
+   const w=workload(data,id,d)
+   return `<article class="plan-card"><strong>${esc(member(id)?.name)}　${w.count}件</strong><span>${h(w.total)}時間 ／ ${h(w.capacity)}時間　${w.capacity?Math.round(100*w.total/w.capacity)+'%':'勤務枠なし'}</span><progress max="${w.capacity||1}" value="${w.total}"></progress><small>${esc(data.skills[id].tags||'スキル未登録')}${data.shifts[id]?'':'　勤務時間は標準設定'}</small></article>`
+ }).join('')}${btn('skillEdit','自分のスキルを編集','outline')}`)
 }

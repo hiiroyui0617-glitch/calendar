@@ -31,3 +31,30 @@ export function findSlots(data,{ids,from,to,begin,finish,duration,all,now}){
  }
  return result.sort((a,b)=>b.free.length-a.free.length||a.start.localeCompare(b.start))
 }
+
+export const monday=d=>add(d,-((dow(d)+6)%7))
+export const terms=s=>[...new Set(String(s||'').normalize('NFKC').toLowerCase().split(/[,、\s]+/).filter(Boolean))]
+export function workload(data,id,day,pending=false){
+ const first=monday(day),last=add(first,7),work=data.shifts[id]||standard
+ let total=0,capacity=0,until=first+'T00:00'
+ const jobs=data.events.filter(e=>e.kind==='assignment'&&e.assignee===id&&!e.deleted&&
+  (e.state==='accepted'||pending&&e.state==='pending')&&overlaps(e,first+'T00:00',last+'T00:00')).sort((a,b)=>a.start.localeCompare(b.start))
+ for(const e of jobs){
+  const start=e.start>until?e.start:until,end=e.end<last+'T00:00'?e.end:last+'T00:00'
+  if(end<=start)continue
+  total+=(Date.parse(end+'Z')-Date.parse(start+'Z'))/60000
+  until=end
+ }
+ for(let i=0;i<7;i++){
+  const d=add(first,i)+'T'
+  if(working(work,d+work.from,d+work.until))capacity+=minutes(work.until)-minutes(work.from)
+ }
+ return {total,capacity,count:jobs.length}
+}
+export function rank(data,ids,need,day){
+ const skills=terms(need)
+ return ids.filter(id=>skills.every(t=>terms(data.skills?.[id]?.tags).includes(t))).map(id=>{
+  const {total,capacity}=workload(data,id,day,true)
+  return {id,total,capacity,ratio:capacity?total/capacity:Infinity}
+ }).sort((a,b)=>a.ratio-b.ratio||a.total-b.total||a.id.localeCompare(b.id))
+}
