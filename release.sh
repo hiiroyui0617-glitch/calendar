@@ -5,7 +5,7 @@ umask 077
 cd "$(dirname "$0")"
 mode=${1:-check}
 case "$mode" in check|publish|update) ;; *) echo 'check / publish / update のいずれかを指定してください。'; exit 2;; esac
-archive="${YOTELIQ_ZIP:-$HOME/Yoteliq_Spark_Private_8.zip}"
+archive="${YOTELIQ_ZIP:-$HOME/Yoteliq_Spark_Private_9.zip}"
 if ! test -f "$archive"; then echo "管理者用ZIPをホームにアップロードしてください。 $archive" >&2; exit 1; fi
 for cmd in firebase node npm unzip java curl; do command -v "$cmd" >/dev/null || { echo "$cmd が必要です";exit 1; };done
 if [[ "$mode" != check ]];then
@@ -42,9 +42,9 @@ cp firebase.json "$work/"
 cp -R tests "$work/"
 mv "$work/tests" "$work/public/tests"
 cd "$work"
-echo "4f6dfb9393d0006fa1aae9c2c15dc8104e67b366a67ab2c71e2191a007fe45cc  $archive" | sha256sum --check --status || { echo "ZIP を確認してください。";exit 1; }
+echo "3a82d28106f63f9ffe102003900ea757abcf2be3744a6173473ab3597fdecb0b  $archive" | sha256sum --check --status || { echo "ZIP を確認してください。";exit 1; }
 unzip -q "$archive"
-test "$(cat secure/version)" = 8
+test "$(cat secure/version)" = 9
 echo '1/4　画面の組み立て'
 npm ci --ignore-scripts --no-audit --no-fund
 node_modules/.bin/esbuild public/static/app.js --define:YOTELIQ_SYNC_URL="\"$sync_url\"" --define:YOTELIQ_VAPID="\"$vapid\"" --define:YOTELIQ_GOOGLE_ID="\"$google_id\"" --bundle --minify --format=esm --target=es2022 --outfile=dist/static/app.js

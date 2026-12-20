@@ -58,3 +58,34 @@ export function rank(data,ids,need,day){
   return {id,total,capacity,ratio:capacity?total/capacity:Infinity}
  }).sort((a,b)=>a.ratio-b.ratio||a.total-b.total||a.id.localeCompare(b.id))
 }
+
+// Each bit is an occurrence. For each member try every subset they can cover.
+// Keep the least expensive way to cover each set, including the unassigned set.
+export function rotations(data,{first,begin,finish,step,count,ids,skills,now}){
+ if(!Number.isInteger(count)||count<2||count>6||![1,7,14,28].includes(step)||!ids.length||begin>=finish||first+'T'+begin<=now)
+  throw Error('開始日時、回数、担当候補を確認してください。')
+ const rows=Array.from({length:count},(_,i)=>{
+  const day=add(first,i*step),start=day+'T'+begin,end=day+'T'+finish
+  const choices=rank(data,ids.filter(id=>available(data,id,start,end)),skills,day)
+  return {start,end,choices,selected:''}
+ })
+ const full=(1<<count)-1
+ let best=new Map([[0,{cost:0,picks:[]}]])
+ for(const id of new Set(ids)){
+  const fits=rows.map(r=>r.choices.find(x=>x.id===id))
+  const allowed=fits.reduce((m,x,i)=>x?m|(1<<i):m,0)
+  const next=new Map(best)
+  for(const [mask,old] of best){
+   const free=allowed&~mask
+   for(let set=free;set;set=(set-1)&free){
+    const chosen=fits.filter((x,i)=>set&(1<<i))
+    const cost=old.cost+chosen.length**2+chosen.reduce((s,x)=>s+x.ratio,0)
+    if(cost<(next.get(mask|set)?.cost??Infinity))next.set(mask|set,{cost,picks:[...old.picks,{id,set}]})
+   }
+  }
+  best=next
+ }
+ const possible=rows.reduce((mask,r,i)=>r.choices.length?mask|(1<<i):mask,0)
+ for(const {id,set} of best.get(possible&full).picks)rows.forEach((r,i)=>{if(set&(1<<i))r.selected=id})
+ return rows
+}

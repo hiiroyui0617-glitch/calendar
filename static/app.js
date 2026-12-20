@@ -3,7 +3,7 @@ import {eventGroups,mergeEdit,openWheels} from './edit.js'
 import {icon,brand,esc,btn,ib,days,pad,japanNow,iso,dateOf,add,dow,first,shift,gridStart,pretty,
   dates,overlaps,timeText,fmt,stamp,roles,types,stateText,pollTypes,options,empty,input,save,box,badge,profile} from './ui.js'
 
-import {standard,working,findSlots,rank,workload,monday} from './plan.js'
+import {standard,working,findSlots,rank,workload,monday,rotations} from './plan.js'
 const canGoogle=typeof YOTELIQ_GOOGLE_ID==='string'&&YOTELIQ_GOOGLE_ID
 const $=selector=>document.querySelector(selector)
 const root=$('#app'), sheet=$('#sheet')
@@ -19,14 +19,14 @@ else joinToken=sessionStorage.getItem('yqJoin')
 if(fragment) history.replaceState(null,'','/')
 let S, org='', tab='calendar', view='month', day=today(), mini=day, query='', category='', filter='all'
 let start='09:00', end='10:00', personQuery='', serial=0, locked=false
-let planData,proposal
+let rotaDraft,planData,proposal
 let slotCache,slotRequest=0
 let lastReminder='', toastTimer, eventDraft, lastAction=Date.now()
 const active=()=>S.orgs.find(o=>o.id===org)
 const member=id=>(S.members||[]).find(m=>m.id===id) || (S.me.id===id?S.me:null)
 const orgName=id=>S.orgs.find(o=>o.id===id)?.name || ''
 const manager=()=>S.permissions?.manager
-const noticeCount=()=>S.reminders.length+S.invites.filter(v=>!v.pending).length+S.jobs.filter(j=>j.state==='pending'&&j.assignee===S.me.id).length+(S.pending||[]).filter(i=>i.request).length
+const noticeCount=()=>Number(!!S.sync?.issue)+S.polls.filter(p=>!p.closed&&!p.mine.length).length+S.reminders.length+S.invites.filter(v=>!v.pending).length+S.jobs.filter(j=>j.state==='pending'&&j.assignee===S.me.id).length+(S.pending||[]).filter(i=>i.request).length
 const getEvent=id=>[...S.events,...S.jobs].find(e=>e.id===id)
 const searchMatch=e=>(!category||e.kind===category||(category==='google'&&e.google)) && (!query||[e.title,e.location,e.description,member(e.assignee||e.uid)?.name].join(' ').toLowerCase().includes(query.toLowerCase()))
 const onDay=(d,all=false)=>S.events.filter(e=>overlaps(e,d+'T00:00',add(d,1)+'T00:00') &&
@@ -56,7 +56,7 @@ async function api(path,body){
 }
 
 function signout() {
-  planData=proposal=null;slotRequest++;slotCache=null;serial++; S=null;org='';tab='calendar';view='month';day=mini=today()
+  rotaDraft=planData=proposal=null;slotRequest++;slotCache=null;serial++; S=null;org='';tab='calendar';view='month';day=mini=today()
   query=category=personQuery='';filter='all';start='09:00';end='10:00';eventDraft=null
   hide();auth(false)
 }
@@ -282,7 +282,8 @@ function head(title,side=''){
 }
 function jobList(){
   const jobs=S.jobs.filter(j=>org?j.org===org:j.assignee===S.me.id)
-  return head('仕事の依頼',manager()?btn('tab',icon('plus')+'空き時間から依頼','primary','time'):'')+
+  return head('仕事の依頼',manager()?btn('rotation',icon('cal')+'定期業務の割り振り','primary'):'')+
+    (manager()?'<div class="planning">'+btn('findPerson','担当者を探す','outline')+btn('tab','空き時間から依頼','outline','time')+'</div>':'')+
     `<p class="sub">${org?'この組織の':'自分宛ての'}依頼を終了時刻まで表示します。本人が承諾すると予定に入ります。</p>`+
     (jobs.length?`<div class="cards">${jobs.map(j=>`<article>
       <header>${badge(stateText[j.state],j.state==='accepted'?'green':j.state==='pending'?'hot':'')}<small>${esc(orgName(j.org))}</small></header>
@@ -479,7 +480,7 @@ function showSyncConflict(id){
 }
 function account(){
 
-  modal('アカウント設定',`<div class="idbox">個人ID <b>${S.me.id}</b>${ib('copy','copy','個人IDをコピー',S.me.id)}</div>
+  modal('アカウント設定',`<small>Yoteliq v9</small><div class="idbox">個人ID <b>${S.me.id}</b>${ib('copy','copy','個人IDをコピー',S.me.id)}</div>
     <form id="profile">${input('名前','name','text',S.me.name,'maxlength="40"')}${input('役職','position','text',S.me.position,'maxlength="40"')}
     <div class="actions">${btn('password','パスワード変更','ghost')}${save('保存')}</div></form>
 
@@ -588,6 +589,9 @@ async function submit(form){
   const data=new FormData(form)
   const p=Object.fromEntries(data)
   switch(form.getAttribute('id')){
+    case 'linkGoogle':await api('google/link',p);hide();return toast('Google ログインを有効にしました。')
+    case 'rotation':return previewRotation(p,data)
+    case 'reviewRotation':return submitRotation(data)
     case 'skillEdit':return change('skill',{org,tags:p.tags,rev:+p.rev},'スキルを保存しました。')
     case 'hours':{
       const off=p.off.trim().split(/[、,\s]+/).filter(Boolean)
@@ -668,7 +672,7 @@ async function action(a,v,el){
       $('#event .actions').innerHTML=btn('close','キャンセル','ghost')+save('作成する')
       return
     case 'googleLogin':await api('google/login');await load();return readFragment()
-    case 'googleLink':await api('google/link');hide();return toast('Google ログインを有効にしました。')
+    case 'googleLink':return modal('Google ログインを有効にする',`<p>登録済みの本人の会社アカウントを選びます。確認のため Yoteliq のパスワードを入力してください。</p>${passwordInput('Yoteliq のパスワード','password',false)}${save('本人確認と Google 連携')}`,'linkGoogle')
     case 'googleUnlink':return confirmAction('Google ログインを解除','メールとパスワードでのログインは引き続き利用できます。','doGoogleUnlink','','解除')
     case 'doGoogleUnlink':await api('google/unlink');hide();return toast('Google ログインを解除しました。')
     case 'capacity':return capacityPanel(v||day)
@@ -676,6 +680,8 @@ async function action(a,v,el){
       const x=(await api('capacity',{org})).skills[S.me.id]
       return modal('自分のスキル',`<p>本人とこの組織の管理者・所有者が閲覧できます。スペースやカンマで区切ってください。</p><input type="hidden" name="rev" value="${x.rev}">${input('スキル','tags','text',x.tags,'maxlength="400" placeholder="例　CAD、配線、接客"',false)}<div class="actions">${save('保存')}</div>`,'skillEdit')
     }
+    case 'rotation':return editRotation()
+    case 'redoRotation':return editRotation(rotaDraft)
     case 'admin':return adminPanel()
     case 'login':case 'register':return auth(a==='register')
     case 'reveal':{
@@ -963,6 +969,8 @@ async function adminPanel(){
  <h3>空き状況　${S.members.length}人中 ${unknown.length}人が未確認</h3>
  <small>同期した時刻は時間帯データの最終反映です。エラーの詳細は本人だけが確認できます。</small>
  ${S.members.map(m=>`<div class="person">${profile(m,roles[m.role])}<small>${unknown.includes(m.id)?'要確認':health[m.id]?'同期 '+fmt(new Date(health[m.id]+32400000).toISOString().slice(0,16)):'手入力'}</small>${m.id!==S.me.id&&m.manageable?btn('member','管理','outline small',m.id):''}</div>`).join('')}
+ <h3>利用状況</h3><p>メンバー ${S.members.length} / 100人　招待・申請 ${S.pending.length}件　投票 ${S.polls.length}件</p>
+ <small>プロジェクト全体の無料枠は <a href="https://console.firebase.google.com/project/yoteliq/firestore/usage" target="_blank" rel="noopener noreferrer">Firebase の使用量</a> で確認できます。閲覧にはプロジェクト権限が必要です。</small>
  <h3>操作履歴</h3><small>新版で記録した組織の主な操作を最新60件まで表示。連続作成は先頭の1件を記録します。</small>
  ${history.map(h=>`<div class="plan-card"><small>${fmt(h.time)}　${name(h.actor)}</small>${esc(noticeNames[h.kind])}${h.target?' → '+name(h.target):''}</div>`).join('')||'<p>まだ履歴がありません。</p>'}`)
 }
@@ -977,4 +985,37 @@ async function capacityPanel(d){
    const w=workload(data,id,d)
    return `<article class="plan-card"><strong>${esc(member(id)?.name)}　${w.count}件</strong><span>${h(w.total)}時間 ／ ${h(w.capacity)}時間　${w.capacity?Math.round(100*w.total/w.capacity)+'%':'勤務枠なし'}</span><progress max="${w.capacity||1}" value="${w.total}"></progress><small>${esc(data.skills[id].tags||'スキル未登録')}${data.shifts[id]?'':'　勤務時間は標準設定'}</small></article>`
  }).join('')}${btn('skillEdit','自分のスキルを編集','outline')}`)
+}
+
+function editRotation(prev){
+ const o=prev?.opts||{}
+ modal('定期業務の割り振り',`${input('仕事内容','title','text',prev?.title,'maxlength="100" autofocus')}
+ <div class="date-pair">${input('初回','first','date',o.first||(day>today()?day:add(today(),1)))}${input('回数','count','number',o.count||4,'min="2" max="6"')}</div>
+ <label>間隔<select name="step">${options({1:'毎日',7:'毎週',14:'隔週',28:'4週ごと'},String(o.step||7))}</select></label>
+ <div class="date-pair">${input('開始','begin','time',o.begin||'10:00')}${input('終了','finish','time',o.finish||'11:00')}</div>
+ ${input('必須スキル（すべて一致）','skills','text',o.skills,'placeholder="例　配線 CAD" maxlength="400"',false)}
+ <fieldset><legend>担当候補</legend><div class="plan-list">${S.members.map(m=>box('person',esc(m.name),!o.ids||o.ids.includes(m.id),m.id)).join('')}</div></fieldset>
+ <small>1回につき1人を提案します。この段階では依頼は送信されません。</small>
+ <div class="actions">${save('担当案を作成')}</div>`,'rotation')
+}
+async function previewRotation(p,data){
+ const opts={first:p.first,begin:p.begin,finish:p.finish,count:+p.count,step:+p.step,ids:data.getAll('person'),skills:p.skills,now:japanNow()}
+ if(!p.title.trim())throw Error('仕事内容を入力してください。')
+ const current=await api('capacity',{org})
+ const rows=rotations(current,opts)
+ rotaDraft={org,title:p.title.trim(),opts,requestId:randomId()}
+ modal('担当案の確認',`<h3>${esc(p.title)}</h3><p>空き時間と必須スキルに合う人から、今回の担当回数の偏りと各週の依頼割合が小さくなるように選びました。回答待ちの依頼も考慮します。</p>
+ ${rows.map((r,i)=>`<div class="plan-card"><label>${pretty(r.start,true)}　${r.start.slice(11)} – ${r.end.slice(11)}
+ <select name="slot${i}"><option value="">${r.choices.length?'この回は送らない':'候補なし・送信対象外'}</option>${r.choices.map(c=>`<option value="${esc(c.id)}" ${r.selected===c.id?'selected':''}>${esc(member(c.id)?.name)} ／ 週 ${Math.round(c.ratio*100)}%</option>`).join('')}</select></label></div>`).join('')}
+ ${box('reviewed','選択した担当者に依頼します。本人の承諾後に確定します。')}
+ <small>勤務未設定は平日9〜18時を使用します。送信後も、承諾前に「仕事の依頼」から個別に取り消せます。</small>
+ <div class="actions">${btn('redoRotation','条件を変更','outline')}${save('まとめて依頼')}</div>`,'reviewRotation')
+}
+async function submitRotation(data){
+ if(!data.has('reviewed'))throw Error('送信先を確認し、下の確認欄にチェックを入れてください。')
+ if(!rotaDraft||rotaDraft.org!==org)throw Error('組織を選び直してください。')
+ const items=Array.from({length:rotaDraft.opts.count},(_,index)=>({index,id:data.get('slot'+index)})).filter(x=>x.id)
+ if(!items.length)throw Error('1人以上選んでください。')
+ await change('rotation',{...rotaDraft,items},r=>r.count+'件の依頼を送りました。')
+ rotaDraft=null
 }
