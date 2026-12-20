@@ -44,7 +44,6 @@ function error(msg) {
 async function api(path,body){
  const [op,args]=path.split('?')
  const p=body||Object.fromEntries(new URLSearchParams(args))
- if(op==='availability')return {busy:S.members.filter(m=>S.events.some(e=>e.busy&&affected(e,m.id)&&overlaps(e,p.start,p.end))).map(m=>m.id)}
  if(op.startsWith('poll/'))p.org=org
  if(op.startsWith('event/')&&p.id)p.org=getEvent(p.id)?.org??p.org??org
  try{return await invoke(op,p,S?.me.id)}catch(e){
@@ -231,10 +230,10 @@ function timeline(){
   return `<div class="toolbar">${dateHeading(true)}${btn('day','この日の予定','outline',day)}</div>
     <div class="filters">
       <div class="range">${input('開始','start','time',start)}<span>–</span>${input('終了','end','time',end)}</div>
-      <label>空き状況<select name="filter">${options({all:'全員',free:'予定なし',busy:'予定あり'},filter)}</select></label>
+      <label>空き状況<select name="filter">${options({all:'全員',free:'予定なし',busy:'予定あり',unknown:'未確認'},filter)}</select></label>
       ${input('メンバー','who','search',personQuery,'placeholder="名前・役職で検索" maxlength="40"',false)}
       ${btn('clearTime','リセット','link')}</div><div id="lanes" aria-live="polite"></div>
-      <div class="hint">${icon('lock',14)} 横棒は組織の予定と確定した仕事です。空き判定はこの組織内だけです。個人予定は本人が承諾するときに照合します。</div>`
+      <div class="hint">${icon('lock',14)} 個人予定は灰色の「予定あり」として時間だけを表示します。未確認のメンバーは空き時間に含めません。</div>`
 }
 function lanes() {
   if(!start||!end||end<=start)return empty('clock','開始時刻より後の終了時刻を選んでください。')
@@ -243,13 +242,15 @@ function lanes() {
   const list=S.members.filter(m=>(m.name+' '+m.position).toLowerCase().includes(personQuery.toLowerCase()))
   const a=day+'T'+start
   const rows=list.map(m=>{
-    const items=events.filter(e=>affected(e,m.id))
-    const free=!slotCache.busy.has(m.id)&&!items.some(e=>overlaps(e,a,day+"T"+end))
-    return {m,items,free}
+    const privateItems=(slotCache.blocks[m.id]||[]).map(e=>({...e,title:'予定あり',color:'slate'}))
+    const items=[...events.filter(e=>affected(e,m.id)),...privateItems].sort((a,b)=>a.start.localeCompare(b.start))
+    const busy=items.some(e=>overlaps(e,a,day+'T'+end))
+    const status=busy?'busy':slotCache.unknown.has(m.id)||!Object.hasOwn(slotCache.blocks,m.id)?'unknown':'free'
+    return {m,items,status}
   })
-  const filtered=rows.filter(r=>filter==='all'||r.free===(filter==='free'))
+  const filtered=rows.filter(r=>filter==='all'||r.status===filter)
   const percent=v=>v/14.4
-  const bars=filtered.map(({m,items,free})=>{
+  const bars=filtered.map(({m,items,status})=>{
     const layers=[]
     const blocks=items.map(e=>{
       const l=e.start<a.slice(0,10)+'T00:00'?0:minute(e.start.slice(11))
@@ -257,14 +258,16 @@ function lanes() {
       let layer=layers.findIndex(until=>until<=l)
       if(layer<0)layer=layers.length
       layers[layer]=r
-      return `<button type="button" data-act="${e.id?'detail':'blocked'}" data-v="${e.id||''}" class="block ${e.color||'slate'}" style="left:${percent(l)}%;width:${percent(r-l)}%;top:${layer*32+12}px" title="${timeText(e,day)} ${titleOf(e)}">${titleOf(e)}</button>`
+      const style=`left:${percent(l)}%;width:${percent(r-l)}%;top:${layer*32+12}px`
+      if(!e.id)return `<div class="block slate private-block" style="${style}" title="${esc(timeText(e,day))} 予定あり">予定あり</div>`
+      return `<button type="button" data-act="detail" data-v="${esc(e.id)}" class="block ${e.color||'slate'}" style="${style}" title="${esc(timeText(e,day))} ${titleOf(e)}">${titleOf(e)}</button>`
     }).join('')
-    return `<div class="lane"><div class="lane-label">${profile(m)}${free&&manager()?btn('assign','依頼','small outline',m.id):badge(free?'空き':'予定あり',free?'green':'')}</div>
+    return `<div class="lane"><div class="lane-label">${profile(m)}${status==='free'&&manager()?btn('assign','依頼','small outline',m.id):badge({free:'空き',busy:'予定あり',unknown:'未確認'}[status],status==='free'?'green':'')}</div>
       <div class="track" style="min-height:${Math.max(60,layers.length*32+20)}px">
         <div class="window" style="left:${percent(minute(start))}%;width:${percent(minute(end)-minute(start))}%"></div>${blocks}
       </div></div>`
   }).join('')
-  return `<div class="summary">${start} – ${end} に予定がない人 <b>${rows.filter(r=>r.free).length}人</b> ／ ${rows.length}人<span>${filtered.length}人を表示</span></div>
+  return `<div class="summary">${start} – ${end} に予定がない人 <b>${rows.filter(r=>r.status==='free').length}人</b> ／ ${rows.length}人　／ 未確認 ${rows.filter(r=>r.status==='unknown').length}人<span>${filtered.length}人を表示</span></div>
     <div class="lane-wrap"><div class="lane"><div class="lane-label">メンバー</div><div class="scale">${Array.from({length:24},(_,i)=>'<span>'+pad(i)+':00</span>').join('')}</div></div>${bars}</div>
     ${!bars?empty('users','条件に合うメンバーがいません'):''}`
 }
@@ -333,7 +336,7 @@ function details(id){
     ${person?`<p class="info">${icon('user')}${task?'担当　':'登録　'}${esc(person.name)}</p>`:''}
     ${e.location?`<p class="info">${icon('pin')}${esc(e.location)}</p>`:''}
     <p class="pre">${esc(e.description)}</p>
-    ${e.kind==='personal'?'<small>この予定は自分だけに表示されます。</small>':''}
+    ${e.kind==='personal'?'<small>詳細は自分だけに表示されます。「予定あり」の時間帯だけ組織に反映されます。</small>':''}
     
     ${!e.busy?'<small>空き時間に含める予定です。</small>':''}
     ${answer?'<p class="sub">承諾すると組織に担当者と内容が共有され、予定に追加されます。</p>':''}
@@ -372,7 +375,7 @@ function eventOptions(){
   for(const t of [f.start,f.end]){t.closest('.chrono').hidden=t.disabled=f.allday.checked}
   $('#personal-options').hidden=k!=='personal'
   $('#org-options').hidden=k==='personal'
-  if(f.busy)$('#busy-label').textContent=k==='company'?'全員を「予定あり」にする':'仕事の承諾時に重複を確認する'
+  if(f.busy)$('#busy-label').textContent=k==='company'?'全員を「予定あり」にする':'組織の空き時間に予定ありとして反映する'
   if(f.repeat){
     f.count.closest('label').hidden=f.count.disabled=f.repeat.value==='none'
     $('.repeat-note').hidden=f.repeat.value==='none'
@@ -426,7 +429,7 @@ function inbox() {
   modal('通知',`<h3>まもなく開始</h3>
     ${S.reminders.map(e=>btn('reminder',icon('clock')+fmt(e.start)+'　'+esc(e.title),'note',e.start.slice(0,10))).join('')||'<p class="sub">15分以内に始まる予定はありません。</p>'}
     <h3>組織への招待</h3>${S.invites.map(i=>`<article><b>${esc(i.name)}</b>
-    ${i.pending?badge('承認待ち')+btn('withdraw','申請を取り下げる','ghost',i.id):`<small>参加すると組織内の予定を共有します。個人予定は掲載されません。</small>
+    ${i.pending?badge('承認待ち')+btn('withdraw','申請を取り下げる','ghost',i.id):`<small>参加すると組織内の予定を共有します。個人予定の詳細は掲載されませんが、予定ありの時間帯は共有します。</small>
       <div class="actions">${btn('declineInvite','辞退','ghost',i.id)}${btn('acceptInvite','参加する','primary',i.id)}</div>`}</article>`).join('')||'<p class="sub">招待はありません。</p>'}
     <h3>未回答の依頼</h3>${pending.map(j=>row(j,j.start.slice(0,10))).join('')||'<p class="sub">未回答の依頼はありません。</p>'}
     ${requests.length?btn('tab','参加申請を確認（'+requests.length+'件）','outline','team'):''}`)
@@ -440,7 +443,7 @@ function account(){
     <hr>${btn('logout',icon('exit')+'ログアウト','ghost red')}`)
 }
 function join(link=''){
-  modal('招待リンクで参加',`<p class="sub">管理者の承認後に参加します。参加すると組織内の予定を共有します。送信元をご確認ください。</p>
+  modal('招待リンクで参加',`<p class="sub">管理者の承認後に参加します。参加すると組織内の予定と個人予定の空き状況を共有します。送信元をご確認ください。</p>
     ${input('参加リンク','url','url',link,'placeholder="受け取ったリンクを貼り付け"')}
     <div class="actions">${save('参加先を確認')}</div>`,'join')
 }
@@ -758,7 +761,7 @@ async function requestSlots(left){
   try{
     const r=await api('availability?'+new URLSearchParams({org,start:day+'T'+start,end:day+'T'+end}))
     if(!valid())return
-    slotCache={key,busy:new Set(r.busy)}
+    slotCache={key,blocks:r.blocks,unknown:new Set(r.unknown)}
     drawLanes(left)
   }catch(e){
     if(valid())$('#lanes').innerHTML=`<p class="error">${esc(e.message)} ${btn('reload','再試行','link')}</p>`
